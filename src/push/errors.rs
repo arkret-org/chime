@@ -104,7 +104,7 @@ impl PushErrorKind {
                 PushErrorKind::SchemaViolation,
             ),
             (
-                arkret_wire::ErrorCode::HISTORICAL_ONLY,
+                arkret_wire::ReasonCode::HISTORICAL_ONLY,
                 PushErrorKind::HistoricalOnly,
             ),
         ];
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn historical_only_code_classifies() {
         assert_eq!(
-            PushErrorKind::from_failure_reason_code(arkret_wire::ErrorCode::HISTORICAL_ONLY),
+            PushErrorKind::from_failure_reason_code(arkret_wire::ReasonCode::HISTORICAL_ONLY),
             Some(PushErrorKind::HistoricalOnly)
         );
     }
@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn historical_only_maps_200() {
         let envelope = Problem::from_code(
-            arkret_wire::ErrorCode::HISTORICAL_ONLY.to_owned(),
+            arkret_wire::ReasonCode::HISTORICAL_ONLY.to_owned(),
             "diagnostic",
         )
         .with_instance("ak:request:01904100-0000-7000-8000-000000000012");
