@@ -22,7 +22,7 @@ Arkret push notification gateway types, preferences, and device registration hel
 
 Two client-SDK shape changes. See
 [`CHANGELOG.md`](CHANGELOG.md) `[Unreleased]` for the chime-facing
-wire-breaking list; the normative source remains `../arkret-spec/spec/v1/`.
+wire-breaking list; the normative source remains `../arkret/spec/v1/`.
 
 - **`mention_redirect_target_route_tokens` recognition** — typed
   push-payload structs expose the field; consumers decide whether the
@@ -37,7 +37,7 @@ wire-breaking list; the normative source remains `../arkret-spec/spec/v1/`.
 Ephemeral kinds (`ak.presence`, `ak.typing`, `ak.receipt.read`,
 `ak.call.signal`) are confirmed not consumed by chime. See
 [`CHANGELOG.md`](CHANGELOG.md) `[Unreleased]`; the normative source
-remains `../arkret-spec/spec/v1/`.
+remains `../arkret/spec/v1/`.
 
 ## Chinese docs
 
