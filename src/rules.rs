@@ -7,6 +7,7 @@ use arkret_models_integration::{
 use arkret_push_policy::push_rule_core::{
     self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
+use arkret_wire::{RealmId, StrandId};
 use serde_json::Value;
 
 pub const DND_TZDB_VERSION: &str = chrono_tz::IANA_TZDB_VERSION;
@@ -15,8 +16,8 @@ pub const DND_TZDB_VERSION: &str = chrono_tz::IANA_TZDB_VERSION;
 pub struct NotificationEvalContext {
     pub event_kind: String,
     pub notification_kind: String,
-    pub realm_id: String,
-    pub strand_id: Option<String>,
+    pub realm_id: Option<RealmId>,
+    pub strand_id: Option<StrandId>,
     pub strand_track: Option<String>,
     pub sender: Option<String>,
     pub body: Option<String>,
@@ -533,10 +534,10 @@ fn member_count_matches(
 
 fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'a str> {
     match field {
-        "realm_id" => Some(ctx.realm_id.as_str()),
+        "realm_id" => ctx.realm_id.as_ref().map(RealmId::as_str),
         "kind" | "event_kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
-        "strand_id" => ctx.strand_id.as_deref(),
+        "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
         "actor_id" | "sender_actor_id" => ctx.sender.as_deref(),
         "strand_track" | "track_name" => ctx.strand_track.as_deref(),
         "priority" | "notification_priority" => ctx.priority.as_deref(),
@@ -656,6 +657,8 @@ mod tests {
 
     #[test]
     fn first_matching_rule_wins() {
+        let test_realm = RealmId::new("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI")
+            .expect("valid test realm id");
         let rules = parse_push_rules(&serde_json::json!({
             "rules": [
                 {
@@ -663,7 +666,7 @@ mod tests {
                     "kind": "override",
                     "enabled": true,
                     "evaluation_locus": "client",
-                    "conditions": [{"kind": "field_match", "field": "realm_id", "pattern": "r1"}],
+                    "conditions": [{"kind": "field_match", "field": "realm_id", "pattern": test_realm.as_str()}],
                     "actions": ["dont_notify"]
                 },
                 {
@@ -681,7 +684,7 @@ mod tests {
             Some(&rules),
             None,
             &NotificationEvalContext {
-                realm_id: "r1".to_owned(),
+                realm_id: Some(test_realm),
                 ..Default::default()
             },
         );
@@ -874,11 +877,13 @@ mod tests {
 
         // With no accepted rule set, evaluation falls back to the built-in
         // policy rather than silently honouring the rejected server rule.
+        let test_realm = RealmId::new("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI")
+            .expect("valid test realm id");
         let decision = evaluate_notification(
             None,
             None,
             &NotificationEvalContext {
-                realm_id: "r1".to_owned(),
+                realm_id: Some(test_realm.clone()),
                 ..Default::default()
             },
         );
@@ -892,7 +897,7 @@ mod tests {
             None,
             None,
             &NotificationEvalContext {
-                realm_id: "r1".to_owned(),
+                realm_id: Some(test_realm),
                 watch_level: Some(WatchLevel::Muted),
                 ..Default::default()
             },
