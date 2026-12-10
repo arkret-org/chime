@@ -145,10 +145,6 @@ async fn register_success_exposes_response_context_and_headers() {
 
     let raw = requests.lock().unwrap().join("\n");
     assert!(raw.contains("POST /_arkret/edge/push/register-device HTTP/1.1"));
-    assert_eq!(
-        request_header(&raw, "Arkret-Operation"),
-        Some("ak.edge.push.command.register_device.v1")
-    );
     assert!(raw.contains("authorization: Bearer session-secret"));
     // CHIME-01: idempotency key, request id, operation id, and proof are
     // header / path concerns — they ride the headers, never the
@@ -196,10 +192,6 @@ async fn unregister_success() {
 
     let request = requests.lock().unwrap().join("\n");
     assert!(request.contains("POST /_arkret/edge/push/unregister-device HTTP/1.1"));
-    assert_eq!(
-        request_header(&request, "Arkret-Operation"),
-        Some("ak.edge.push.command.unregister_device.v1")
-    );
     let body = request
         .rsplit("\r\n\r\n")
         .next()
@@ -528,9 +520,5 @@ async fn register_generates_idempotency_key_and_selects_wire_operation() {
         request_header(&requests[0], "Idempotency-Key")
             .unwrap()
             .starts_with("chime-sdk-")
-    );
-    assert_eq!(
-        request_header(&requests[0], "Arkret-Operation"),
-        Some("ak.edge.push.command.register_device.v1")
     );
 }

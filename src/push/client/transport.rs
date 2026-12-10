@@ -1,4 +1,4 @@
-use arkret_wire::{Problem, ServiceOperationId};
+use arkret_wire::Problem;
 use serde::{Deserialize, Serialize};
 
 use super::super::errors::{PushRegistrationError, classify_http_error};
@@ -117,10 +117,6 @@ impl ArkretPushClient {
             .header(reqwest::header::USER_AGENT, self.user_agent.as_str())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body_bytes);
-
-        if let Some(operation) = ServiceOperationId::from_http_request("POST", path) {
-            request = request.header("Arkret-Operation", operation.as_str());
-        }
 
         if let Some(timeout) = self.timeout {
             request = request.timeout(timeout);
