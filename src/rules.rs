@@ -7,7 +7,9 @@ use arkret_models_integration::{
 use arkret_push_policy::push_rule_core::{
     self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
-use arkret_wire::{RealmId, StrandId};
+#[cfg(test)]
+use arkret_wire::RealmId;
+use arkret_wire::{ScopeRef, StrandId};
 use serde_json::Value;
 
 pub const DND_TZDB_VERSION: &str = chrono_tz::IANA_TZDB_VERSION;
@@ -16,7 +18,8 @@ pub const DND_TZDB_VERSION: &str = chrono_tz::IANA_TZDB_VERSION;
 pub struct NotificationEvalContext {
     pub event_kind: String,
     pub notification_kind: String,
-    pub realm_id: Option<RealmId>,
+    /// The verified scope of the original event, independent of the displayed project.
+    pub scope_ref: Option<ScopeRef>,
     pub strand_id: Option<StrandId>,
     pub strand_track: Option<String>,
     pub sender: Option<String>,
@@ -118,7 +121,7 @@ impl PushRulesRejection {
 
 /// Parse an actor-private `ak.push_rules` document.
 ///
-/// The non-client locus check is performed on the raw document rather than by
+/// The explicit server locus check is performed on the raw document rather than by
 /// inspecting the SDK deserializer's error text, so the classification does not
 /// depend on an error message staying stable.
 pub fn parse_push_rules(value: &Value) -> Result<PushRulesConfiguration, PushRulesRejection> {
@@ -126,7 +129,7 @@ pub fn parse_push_rules(value: &Value) -> Result<PushRulesConfiguration, PushRul
         for rule in rules {
             let locus = rule.get("evaluation_locus").and_then(Value::as_str);
             if let Some(locus) = locus
-                && locus != "client"
+                && locus == "server"
             {
                 let rule_id = rule
                     .get("rule_id")
@@ -385,6 +388,9 @@ fn apply_dnd(
 }
 
 fn effective_watch_level(ctx: &NotificationEvalContext) -> Option<WatchLevel> {
+    if matches!(ctx.scope_ref, Some(ScopeRef::Sidecar { .. })) {
+        return None;
+    }
     ctx.watch_level.or(ctx.realm_watch_level)
 }
 
@@ -467,43 +473,36 @@ enum ConditionResult {
 }
 
 fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -> ConditionResult {
-    match condition.kind.as_str() {
-        "field_match" => {
-            let Some(field) = condition.field.as_deref() else {
-                return ConditionResult::NoMatch;
-            };
-            let Some(value) = context_field(ctx, field) else {
-                return ConditionResult::NoMatch;
-            };
-            bool_result(pattern_matches(condition.pattern.as_ref(), value))
+    match condition {
+        PushCondition::FieldMatch { field, pattern } => {
+            bool_result(context_field(ctx, field).is_some_and(|value| glob_match(pattern, value)))
         }
-        "contains_keyword" => {
+        PushCondition::ContainsKeyword { pattern } => {
             if ctx.is_e2ee && !ctx.local_decrypted {
                 return ConditionResult::UnresolvedClient;
             }
             bool_result(
                 ctx.body
                     .as_deref()
-                    .is_some_and(|body| keyword_matches(condition.pattern.as_ref(), body)),
+                    .is_some_and(|body| body.to_lowercase().contains(&pattern.to_lowercase())),
             )
         }
-        "mentions_actor" => match ctx.mentions_actor {
+        PushCondition::MentionsActor {} => match ctx.mentions_actor {
             Some(value) => bool_result(value),
             None if ctx.is_e2ee && !ctx.local_decrypted => ConditionResult::UnresolvedClient,
             None => ConditionResult::NoMatch,
         },
-        "is_direct_message" => bool_result(ctx.is_direct_message),
-        "member_count" => member_count_matches(condition, ctx),
-        "strand_track" => bool_result(
-            ctx.strand_track
-                .as_deref()
-                .is_some_and(|track| pattern_matches(condition.pattern.as_ref(), track)),
+        PushCondition::IsDirectMessage {} => bool_result(ctx.is_direct_message),
+        PushCondition::MemberCount { pattern } => bool_result(
+            ctx.member_count
+                .is_some_and(|count| pattern.matches(u64::from(count))),
         ),
-        "watch_state" => bool_result(pattern_matches(
-            condition.pattern.as_ref(),
-            effective_watch_level(ctx).unwrap_or_default().as_wire(),
-        )),
-        _ => ConditionResult::NoMatch,
+        PushCondition::StrandTrack { pattern } => bool_result(
+            context_field(ctx, "strand_track").is_some_and(|track| glob_match(pattern, track)),
+        ),
+        PushCondition::WatchState { pattern } => bool_result(
+            effective_watch_level(ctx).is_some_and(|level| pattern.matches(level.as_wire())),
+        ),
     }
 }
 
@@ -515,26 +514,21 @@ fn bool_result(value: bool) -> ConditionResult {
     }
 }
 
-fn member_count_matches(
-    condition: &PushCondition,
-    ctx: &NotificationEvalContext,
-) -> ConditionResult {
-    let (Some(actual), Some(expected)) = (ctx.member_count.map(i64::from), condition.value) else {
-        return ConditionResult::NoMatch;
-    };
-    bool_result(match condition.op.as_deref().unwrap_or("eq") {
-        "lt" | "<" => actual < expected,
-        "lte" | "<=" => actual <= expected,
-        "gt" | ">" => actual > expected,
-        "gte" | ">=" => actual >= expected,
-        "neq" | "!=" => actual != expected,
-        _ => actual == expected,
-    })
-}
-
 fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'a str> {
     match field {
-        "realm_id" => ctx.realm_id.as_ref().map(RealmId::as_str),
+        "scope_ref.realm_id" | "realm_id" => match &ctx.scope_ref {
+            Some(ScopeRef::Realm { realm_id }) => Some(realm_id.as_str()),
+            _ => None,
+        },
+        "scope_ref.sidecar_id" => match &ctx.scope_ref {
+            Some(ScopeRef::Sidecar { sidecar_id }) => Some(sidecar_id.as_str()),
+            _ => None,
+        },
+        "strand_track" | "track_name" | "strand_id"
+            if matches!(ctx.scope_ref, Some(ScopeRef::Sidecar { .. })) =>
+        {
+            None
+        }
         "kind" | "event_kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
         "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
@@ -543,38 +537,6 @@ fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'
         "priority" | "notification_priority" => ctx.priority.as_deref(),
         "watch_state" => effective_watch_level(ctx).map(WatchLevel::as_wire),
         _ => None,
-    }
-}
-
-fn pattern_matches(pattern: Option<&Value>, value: &str) -> bool {
-    match pattern {
-        Some(Value::String(pattern)) => glob_match(pattern, value),
-        Some(Value::Array(patterns)) => patterns.iter().any(|pattern| {
-            pattern
-                .as_str()
-                .is_some_and(|pattern| glob_match(pattern, value))
-        }),
-        Some(Value::Bool(expected)) => value.parse::<bool>().ok() == Some(*expected),
-        Some(Value::Number(expected)) => expected.to_string() == value,
-        None => true,
-        _ => false,
-    }
-}
-
-fn keyword_matches(pattern: Option<&Value>, body: &str) -> bool {
-    let body = body.to_lowercase();
-    match pattern {
-        Some(Value::String(pattern)) => pattern
-            .split('|')
-            .map(str::trim)
-            .filter(|term| !term.is_empty())
-            .any(|term| body.contains(&term.to_lowercase())),
-        Some(Value::Array(patterns)) => patterns.iter().any(|pattern| {
-            pattern
-                .as_str()
-                .is_some_and(|term| body.contains(&term.to_lowercase()))
-        }),
-        _ => false,
     }
 }
 
@@ -647,6 +609,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
+        let id = arkret_wire::SidecarId::new(
+            "ak:sidecar:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned(),
+        )
+        .unwrap();
+        let rules = parse_push_rules(&serde_json::json!({"rules":[
+            {"rule_id":"project","kind":"override","enabled":true,"evaluation_locus":"client",
+             "conditions":[{"kind":"strand_track","pattern":"discussion"}],"actions":["dont_notify"]},
+            {"rule_id":"private","kind":"content","enabled":true,"evaluation_locus":"client",
+             "conditions":[{"kind":"field_match","field":"scope_ref.sidecar_id","pattern":id.as_str()}],
+             "actions":["notify"]}
+        ]})).unwrap();
+        let mut ctx = NotificationEvalContext {
+            scope_ref: Some(ScopeRef::Sidecar { sidecar_id: id }),
+            strand_track: Some("discussion".into()),
+            realm_watch_level: Some(WatchLevel::Muted),
+            is_e2ee: true,
+            local_decrypted: true,
+            ..Default::default()
+        };
+        let private = evaluate_notification(Some(&rules), None, &ctx);
+        assert!(private.should_notify);
+        assert_eq!(private.matched_rule_id.as_deref(), Some("private"));
+        ctx.scope_ref = Some(ScopeRef::realm(
+            RealmId::new("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned())
+                .unwrap(),
+        ));
+        ctx.realm_watch_level = None;
+        assert_eq!(
+            evaluate_notification(Some(&rules), None, &ctx)
+                .matched_rule_id
+                .as_deref(),
+            Some("project")
+        );
+    }
+
+    #[test]
     fn glob_reserves_the_anchored_suffix_after_repeated_matches() {
         assert!(glob_match("*end", "end-again-end"));
         assert!(glob_match("a**b*c", "abcabc"));
@@ -684,7 +683,7 @@ mod tests {
             Some(&rules),
             None,
             &NotificationEvalContext {
-                realm_id: Some(test_realm),
+                scope_ref: Some(ScopeRef::realm(test_realm)),
                 ..Default::default()
             },
         );
@@ -883,7 +882,7 @@ mod tests {
             None,
             None,
             &NotificationEvalContext {
-                realm_id: Some(test_realm.clone()),
+                scope_ref: Some(ScopeRef::realm(test_realm.clone())),
                 ..Default::default()
             },
         );
@@ -897,7 +896,7 @@ mod tests {
             None,
             None,
             &NotificationEvalContext {
-                realm_id: Some(test_realm),
+                scope_ref: Some(ScopeRef::realm(test_realm)),
                 watch_level: Some(WatchLevel::Muted),
                 ..Default::default()
             },

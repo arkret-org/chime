@@ -3,7 +3,7 @@
 chime is a client-side library: push preferences, gateway binding, device
 register/unregister request building, an optional Station-only HTTP client, and
 the notification rule / DND evaluator. It authors no Realm Event and never
-holds a `RealmCommit`.
+holds a `StreamCommit`.
 
 This file records, for every product entry point that existed before the
 authority-commit clean break, where the capability lives now and which test
@@ -16,7 +16,7 @@ The rest of the protocol has no surface here.
 
 - [x] chime never produces a Realm Event, so no type it builds carries a
   predecessor, ordering, basis, frontier, Seal or Cell field. `grep` for
-  `RealmCommit`, `CommittedEventRef`, `CommitStreamRef`, `EventCommitSubmission`,
+  `StreamCommit`, `CommittedEventRef`, `StreamRef`, `EventCommitSubmission`,
   `previous_commit_ref` and `stream_position` across `src/`, `tests/` and
   `examples/` returns zero hits.
 - [x] Device registration is a Station-side operation
