@@ -99,7 +99,8 @@ impl ArkretPushClient {
     }
 
     /// Add a caller-supplied header, for example an externally signed
-    /// session-grant proof.
+    /// session-grant proof. Request IDs and idempotency keys belong on the
+    /// pre-built request and cannot be supplied through this header list.
     pub fn with_header(
         mut self,
         name: impl AsRef<str>,
@@ -112,6 +113,12 @@ impl ArkretPushClient {
                     name: name_raw.to_owned(),
                 }
             })?;
+        if header_name == super::super::ARKRET_REQUEST_ID_HEADER || header_name == "idempotency-key"
+        {
+            return Err(PushRegistrationError::InvalidHeader {
+                name: name_raw.to_owned(),
+            });
+        }
         let header_value =
             reqwest::header::HeaderValue::from_str(value.as_ref()).map_err(|_| {
                 PushRegistrationError::InvalidHeader {
@@ -126,14 +133,13 @@ impl ArkretPushClient {
     /// configured client (session-grant header and
     /// caller-supplied headers all honored). Use this when callers
     /// already constructed the wire body — typically because they
-    /// cached it for retry or built it in one place and post in
+    /// built it in one place and post in
     /// another (inkson's register strand does this) — via
-    /// `build_register_device_request`.
+    /// `build_register_device_request`. Transport metadata comes from this
+    /// object only; these operations are never retried automatically.
     pub async fn register_device_with_request(
         &self,
         body: &ChimePushRegisterDeviceRequest,
-        idempotency_key: Option<&str>,
-        request_id: Option<&str>,
     ) -> Result<ArkretHttpResponse<PushRegisterDeviceResponseBody>, PushRegistrationError> {
         self.assert_session_grant_if_required()?;
         let sdk_body = body.to_sdk_request()?;
@@ -143,8 +149,8 @@ impl ArkretPushClient {
             .post_json(
                 REGISTER_DEVICE_PATH,
                 &sdk_body,
-                idempotency_key.or(body.idempotency_key.as_deref()),
-                request_id,
+                body.idempotency_key.as_deref(),
+                body.request_id.as_deref(),
             )
             .await?;
 
@@ -164,25 +170,19 @@ impl ArkretPushClient {
     pub async fn unregister_device_with_request(
         &self,
         body: &ChimePushUnregisterDeviceRequest,
-        idempotency_key: Option<&str>,
-        request_id: Option<&str>,
     ) -> Result<ArkretHttpResponse<PushUnregisterDeviceResponseBody>, PushRegistrationError> {
         self.assert_session_grant_if_required()?;
         let sdk_body = body.to_sdk_request()?;
-        let response: ArkretHttpResponse<()> = self
+        let response = self
             .post_json(
                 UNREGISTER_DEVICE_PATH,
                 &sdk_body,
-                idempotency_key.or(body.idempotency_key.as_deref()),
-                request_id,
+                body.idempotency_key.as_deref(),
+                body.request_id.as_deref(),
             )
             .await?;
 
-        Ok(ArkretHttpResponse {
-            body: PushUnregisterDeviceResponseBody,
-            request_id: response.request_id,
-            retry_after: response.retry_after,
-        })
+        Ok(response)
     }
 
     pub(super) fn assert_session_grant_if_required(&self) -> Result<(), PushRegistrationError> {

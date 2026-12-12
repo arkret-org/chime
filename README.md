@@ -199,7 +199,7 @@ let client = ArkretPushClient::new("https://station.example")
 
 let request = build_register_device_request(&config, &binding, &prefs)?;
 let response = client
-    .register_device_with_request(&request, None, None)
+    .register_device_with_request(&request)
     .await?;
 let _push_target_id = response.body.push_target_id;
 # Ok(())

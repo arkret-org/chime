@@ -130,7 +130,7 @@ async fn register_success_exposes_response_context_and_headers() {
     let request = register_request();
     let response = client(base_url)
         .with_bearer_token("session-secret")
-        .register_device_with_request(&request, None, request.request_id.as_deref())
+        .register_device_with_request(&request)
         .await
         .unwrap();
 
@@ -186,12 +186,17 @@ async fn unregister_success() {
     }]);
 
     client(base_url)
-        .unregister_device_with_request(&unregister_request(), None, None)
+        .unregister_device_with_request(&unregister_request())
         .await
         .unwrap();
 
     let request = requests.lock().unwrap().join("\n");
     assert!(request.contains("POST /_arkret/edge/push/unregister-device HTTP/1.1"));
+    assert_eq!(request_header(&request, "Idempotency-Key"), Some("idem-1"));
+    assert_eq!(
+        request_header(&request, ARKRET_REQUEST_ID_HEADER),
+        config().request_id
+    );
     let body = request
         .rsplit("\r\n\r\n")
         .next()
@@ -200,6 +205,8 @@ async fn unregister_success() {
     assert!(body.contains("\"push_key\":\"fcm:very-secret-token\""));
     assert!(body.contains("\"app_id\":\"app.example.android\""));
     assert!(!body.contains("push_gateway_url"));
+    assert!(!body.contains("idempotency_key"));
+    assert!(!body.contains("request_id"));
     assert!(
         !body.contains("\"registration_id\""),
         "unregister wire body must not contain registration_id: {body}"
@@ -218,7 +225,7 @@ async fn unregister_not_found_is_not_a_station_success() {
     }]);
 
     let error = client(base_url)
-        .unregister_device_with_request(&unregister_request(), None, None)
+        .unregister_device_with_request(&unregister_request())
         .await
         .unwrap_err();
 
@@ -265,7 +272,7 @@ async fn classifies_json_error_responses() {
         }]);
 
         let err = client(base_url)
-            .register_device_with_request(&register_request(), None, None)
+            .register_device_with_request(&register_request())
             .await
             .unwrap_err();
 
@@ -286,7 +293,7 @@ async fn exposes_non_json_error_body_without_debug_leak() {
     }]);
 
     let err = client(base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -304,7 +311,7 @@ async fn invalid_success_schema_is_invalid_response() {
     }]);
 
     let err = client(base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -320,7 +327,7 @@ async fn register_no_content_is_not_a_station_typed_success() {
     }]);
 
     let error = client(station_base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -337,7 +344,7 @@ async fn rejects_oversized_response_before_json_decode() {
     }]);
 
     let error = client(base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -356,7 +363,7 @@ async fn error_debug_redacts_problem_detail_and_extensions() {
     }]);
 
     let err = client(base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -385,7 +392,7 @@ async fn default_register_allows_with_session_grant_header() {
     ArkretPushClient::new(base_url)
         .with_session_grant("coauth-grant-secret")
         .unwrap()
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap();
 
@@ -396,7 +403,7 @@ async fn default_register_allows_with_session_grant_header() {
 #[tokio::test]
 async fn default_unregister_rejects_without_session_grant() {
     let err = ArkretPushClient::new("https://principal.example")
-        .unregister_device_with_request(&unregister_request(), None, None)
+        .unregister_device_with_request(&unregister_request())
         .await
         .unwrap_err();
 
@@ -413,7 +420,7 @@ async fn opting_out_session_grant_allows_register_without_header() {
 
     ArkretPushClient::new(base_url)
         .with_required_session_grant(false)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap();
 }
@@ -427,7 +434,7 @@ async fn does_not_retry_duplicate_conflict() {
     }]);
 
     let err = client(base_url)
-        .register_device_with_request(&register_request(), None, None)
+        .register_device_with_request(&register_request())
         .await
         .unwrap_err();
 
@@ -489,7 +496,7 @@ async fn register_reports_transient_errors_without_retrying() {
             body,
         }]);
         let error = client(base_url)
-            .register_device_with_request(&register_request(), None, None)
+            .register_device_with_request(&register_request())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), expected);
@@ -511,7 +518,7 @@ async fn register_generates_idempotency_key_and_selects_wire_operation() {
     let mut request = register_request();
     request.idempotency_key = None;
     client(base_url)
-        .register_device_with_request(&request, None, None)
+        .register_device_with_request(&request)
         .await
         .unwrap();
     let requests = requests.lock().unwrap();
@@ -521,4 +528,104 @@ async fn register_generates_idempotency_key_and_selects_wire_operation() {
             .unwrap()
             .starts_with("chime-sdk-")
     );
+}
+
+#[tokio::test]
+async fn unregister_requires_204_with_no_entity_and_retains_response_context() {
+    for (status, body, success) in [
+        ("200 OK", "null", false),
+        ("202 Accepted", "null", false),
+        ("200 OK", "", false),
+        ("204 No Content", "", true),
+        ("204 No Content", "null", false),
+    ] {
+        let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
+            status,
+            headers: vec![
+                (
+                    ARKRET_REQUEST_ID_HEADER,
+                    "ak:request:01904100-0000-7000-8000-000000000061",
+                ),
+                (RETRY_AFTER_HEADER, "2"),
+            ],
+            body,
+        }]);
+        let result = client(base_url)
+            .unregister_device_with_request(&unregister_request())
+            .await;
+        if success {
+            let response = result.unwrap();
+            assert_eq!(
+                response.request_id.as_deref(),
+                Some("ak:request:01904100-0000-7000-8000-000000000061")
+            );
+            assert_eq!(response.retry_after.as_deref(), Some("2"));
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), PushErrorKind::ResponseInvalid);
+            assert_eq!(
+                error.request_id(),
+                Some("ak:request:01904100-0000-7000-8000-000000000061")
+            );
+            assert_eq!(error.retry_after(), Some("2"));
+        }
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn unregister_reports_transient_errors_without_retrying() {
+    for (status, body, expected) in [
+        (
+            "429 Too Many Requests",
+            r#"{"type":"https://arkret.org/problems/rate_limited","title":"Rate limited","status":429,"detail":"slow"}"#,
+            PushErrorKind::RateLimited,
+        ),
+        (
+            "503 Service Unavailable",
+            r#"{"type":"https://arkret.org/problems/temporarily_unavailable","title":"Temporarily unavailable","status":503,"detail":"down"}"#,
+            PushErrorKind::TemporarilyUnavailable,
+        ),
+    ] {
+        let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
+            status,
+            headers: vec![
+                (
+                    ARKRET_REQUEST_ID_HEADER,
+                    "ak:request:01904100-0000-7000-8000-000000000062",
+                ),
+                (RETRY_AFTER_HEADER, "2"),
+            ],
+            body,
+        }]);
+        let error = client(base_url)
+            .unregister_device_with_request(&unregister_request())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PushRegistrationError::HttpStatus { error: Some(_), .. }
+        ));
+        assert_eq!(error.kind(), expected);
+        assert_eq!(
+            error.request_id(),
+            Some("ak:request:01904100-0000-7000-8000-000000000062")
+        );
+        assert_eq!(error.retry_after(), Some("2"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn request_metadata_cannot_be_overridden_by_client_headers() {
+    for name in [
+        ARKRET_REQUEST_ID_HEADER,
+        "X-Arkret-Request-ID",
+        "Idempotency-Key",
+    ] {
+        let error = ArkretPushClient::new("https://station.example")
+            .with_header(name, "use-the-request-object")
+            .unwrap_err();
+        assert_eq!(error.kind(), PushErrorKind::InvalidHeader);
+    }
 }

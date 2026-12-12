@@ -84,8 +84,8 @@ pub struct PushDeviceConfig<'a> {
     pub display_name: Option<&'a str>,
     /// Explicit permission for provider-visible notification metadata.
     pub visible_notification_opt_in: bool,
-    /// Idempotency key sent both as request metadata and, for services that
-    /// persist it, as an optional request body field.
+    /// Optional transport idempotency key. It never enters the wire body
+    /// and does not permit automatic retries.
     pub idempotency_key: Option<&'a str>,
     /// Request id sent as `X-Arkret-Request-Id`.
     pub request_id: Option<&'a str>,

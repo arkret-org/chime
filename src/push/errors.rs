@@ -144,11 +144,18 @@ pub enum PushRegistrationError {
         retry_after: Option<String>,
         request_id: Option<String>,
     },
+    #[error(
+        "Arkret service response does not match expected HTTP {expected_status} contract (received {status})"
+    )]
+    InvalidResponse {
+        status: u16,
+        expected_status: u16,
+        request_id: Option<String>,
+        retry_after: Option<String>,
+    },
     #[cfg(feature = "http")]
     #[error(transparent)]
     Http(#[from] reqwest::Error),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
 }
 
 impl fmt::Debug for PushRegistrationError {
@@ -208,9 +215,20 @@ impl fmt::Debug for PushRegistrationError {
                     .field("request_id", request_id)
                     .finish()
             }
+            Self::InvalidResponse {
+                status,
+                expected_status,
+                request_id,
+                retry_after,
+            } => f
+                .debug_struct("InvalidResponse")
+                .field("status", status)
+                .field("expected_status", expected_status)
+                .field("request_id", request_id)
+                .field("retry_after", retry_after)
+                .finish(),
             #[cfg(feature = "http")]
             Self::Http(error) => f.debug_tuple("Http").field(error).finish(),
-            Self::Json(error) => f.debug_tuple("Json").field(error).finish(),
         }
     }
 }
@@ -243,19 +261,22 @@ impl PushRegistrationError {
             }
             Self::InvalidHeader { .. } => PushErrorKind::InvalidHeader,
             Self::InvalidField { .. } => PushErrorKind::SchemaViolation,
-            Self::ResponseTooLarge { .. } => PushErrorKind::ResponseInvalid,
+            Self::ResponseTooLarge { .. } | Self::InvalidResponse { .. } => {
+                PushErrorKind::ResponseInvalid
+            }
             Self::HttpStatus { kind, .. } => *kind,
             #[cfg(feature = "http")]
             Self::Http(error) if error.is_timeout() => PushErrorKind::NetworkTimeout,
             #[cfg(feature = "http")]
             Self::Http(_) => PushErrorKind::Network,
-            Self::Json(_) => PushErrorKind::ResponseInvalid,
         }
     }
 
     pub fn retry_after(&self) -> Option<&str> {
         match self {
-            Self::HttpStatus { retry_after, .. } => retry_after.as_deref(),
+            Self::HttpStatus { retry_after, .. } | Self::InvalidResponse { retry_after, .. } => {
+                retry_after.as_deref()
+            }
             _ => None,
         }
     }
@@ -267,6 +288,7 @@ impl PushRegistrationError {
 
     pub fn request_id(&self) -> Option<&str> {
         match self {
+            Self::InvalidResponse { request_id, .. } => request_id.as_deref(),
             Self::HttpStatus {
                 request_id, error, ..
             } => request_id.as_deref().or_else(|| {

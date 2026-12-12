@@ -1,5 +1,6 @@
+use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 use arkret_wire::Problem;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::super::errors::{PushRegistrationError, classify_http_error};
 use super::super::urls::try_station_api_url;
@@ -88,6 +89,28 @@ pub(super) fn default_http_client() -> reqwest::Client {
     reqwest::Client::new()
 }
 
+// Each operation selects its SDK response type together with its HTTP contract.
+pub(super) trait PushResponse: Sized {
+    const STATUS: reqwest::StatusCode;
+    fn decode(body: &str) -> Option<Self>;
+}
+
+impl PushResponse for PushRegisterDeviceResponseBody {
+    const STATUS: reqwest::StatusCode = reqwest::StatusCode::OK;
+
+    fn decode(body: &str) -> Option<Self> {
+        serde_json::from_str(body).ok()
+    }
+}
+
+impl PushResponse for PushUnregisterDeviceResponseBody {
+    const STATUS: reqwest::StatusCode = reqwest::StatusCode::NO_CONTENT;
+
+    fn decode(body: &str) -> Option<Self> {
+        body.is_empty().then_some(Self)
+    }
+}
+
 impl ArkretPushClient {
     pub(super) async fn post_json<T, R>(
         &self,
@@ -98,7 +121,7 @@ impl ArkretPushClient {
     ) -> Result<ArkretHttpResponse<R>, PushRegistrationError>
     where
         T: Serialize + ?Sized,
-        R: for<'de> Deserialize<'de>,
+        R: PushResponse,
     {
         let idempotency_key = idempotency_key
             .map(str::to_owned)
@@ -167,11 +190,26 @@ impl ArkretPushClient {
             });
         }
 
-        let decoded = if status == reqwest::StatusCode::NO_CONTENT && body.is_empty() {
-            serde_json::from_str("null")?
-        } else {
-            serde_json::from_str(&body)?
+        let invalid_response = || PushRegistrationError::InvalidResponse {
+            status: status.as_u16(),
+            expected_status: R::STATUS.as_u16(),
+            request_id: request_id.clone(),
+            retry_after: retry_after.clone(),
         };
+        let declares_body = headers
+            .get(reqwest::header::CONTENT_LENGTH)
+            .is_some_and(|length| {
+                length
+                    .to_str()
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    != Some(0)
+            })
+            || headers.contains_key(reqwest::header::TRANSFER_ENCODING);
+        if status != R::STATUS || (status == reqwest::StatusCode::NO_CONTENT && declares_body) {
+            return Err(invalid_response());
+        }
+        let decoded = R::decode(&body).ok_or_else(invalid_response)?;
         Ok(ArkretHttpResponse {
             body: decoded,
             request_id,

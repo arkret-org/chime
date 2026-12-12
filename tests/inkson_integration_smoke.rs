@@ -48,7 +48,7 @@ async fn chime_client_requires_session_grant_before_inkson_can_register() {
         "dev.arkret.inkson.android",
     );
     let error = chime::ArkretPushClient::new("https://principal.example")
-        .register_device_with_request(&request, None, None)
+        .register_device_with_request(&request)
         .await
         .expect_err("default chime registration must fail closed without a session grant");
 
