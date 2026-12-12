@@ -12,6 +12,8 @@ use super::super::{ARKRET_REQUEST_ID_HEADER, RETRY_AFTER_HEADER};
 use super::core::ArkretPushClient;
 use crate::PushPreferences;
 
+const REGISTERED: &str = r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z"}"#;
+
 struct MockHttpOutcome {
     status: &'static str,
     headers: Vec<(&'static str, &'static str)>,
@@ -124,7 +126,7 @@ async fn register_success_exposes_response_context_and_headers() {
             ARKRET_REQUEST_ID_HEADER,
             "ak:request:01904100-0000-7000-8000-000000000021",
         )],
-        body: r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z"}"#,
+        body: REGISTERED,
     }]);
 
     let request = register_request();
@@ -352,6 +354,78 @@ async fn rejects_oversized_response_before_json_decode() {
         error,
         PushRegistrationError::ResponseTooLarge { .. }
     ));
+}
+
+#[tokio::test]
+async fn chunked_registration_accepts_limit_and_cancels_on_first_excess_byte() {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    use super::transport::MAX_RESPONSE_BODY_BYTES as LIMIT;
+
+    for overflow in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(socket.read_line(&mut headers).await.unwrap(), 0);
+            }
+            let length = request_header(&headers, "content-length")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            socket.read_exact(&mut vec![0; length]).await.unwrap();
+            let mut socket = socket.into_inner();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await
+                .unwrap();
+            let mut block = vec![b' '; LIMIT / 64];
+            let size = format!("{:x}\r\n", block.len());
+            block[..REGISTERED.len()].copy_from_slice(REGISTERED.as_bytes());
+            for _ in 0..LIMIT / block.len() {
+                socket.write_all(size.as_bytes()).await.unwrap();
+                socket.write_all(&block).await.unwrap();
+                socket.write_all(b"\r\n").await.unwrap();
+                block[..REGISTERED.len()].fill(b' ');
+            }
+            if overflow {
+                // Withhold the terminating chunk: the client must close first.
+                socket.write_all(b"1\r\nx\r\n").await.unwrap();
+                match socket.read(&mut [0]).await {
+                    Ok(0) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    result => panic!("expected cancellation, got {result:?}"),
+                }
+            } else {
+                socket.write_all(b"0\r\n\r\n").await.unwrap();
+            }
+        };
+        let client = client(origin);
+        let request = register_request();
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let ((), result) = tokio::join!(server, client.register_device_with_request(&request));
+            result
+        })
+        .await
+        .expect("registration must finish without waiting for another chunk");
+        if overflow {
+            assert!(
+                matches!(result, Err(PushRegistrationError::ResponseTooLarge {
+                limit: LIMIT, actual
+            }) if actual == LIMIT + 1)
+            );
+        } else {
+            assert_eq!(
+                result.unwrap().body.registration_id.as_str(),
+                "registration-test-00000001"
+            );
+        }
+    }
 }
 
 #[tokio::test]

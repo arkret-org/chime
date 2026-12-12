@@ -1,5 +1,6 @@
 use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 use arkret_wire::Problem;
+use futures_util::StreamExt;
 use serde::Serialize;
 
 use super::super::errors::{PushRegistrationError, classify_http_error};
@@ -11,7 +12,8 @@ use super::idempotency::generate_idempotency_key;
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
 async fn read_response_body(response: reqwest::Response) -> Result<String, PushRegistrationError> {
-    if let Some(actual) = response.content_length()
+    let length = response.content_length();
+    if let Some(actual) = length
         && actual > MAX_RESPONSE_BODY_BYTES as u64
     {
         return Err(PushRegistrationError::ResponseTooLarge {
@@ -19,44 +21,27 @@ async fn read_response_body(response: reqwest::Response) -> Result<String, PushR
             actual: usize::try_from(actual).unwrap_or(usize::MAX),
         });
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    let body = {
-        let mut response = response;
-        let mut body = Vec::with_capacity(
-            response
-                .content_length()
-                .and_then(|length| usize::try_from(length).ok())
-                .unwrap_or(0),
-        );
-        while let Some(chunk) = response.chunk().await? {
-            let actual = body.len().saturating_add(chunk.len());
-            if actual > MAX_RESPONSE_BODY_BYTES {
-                return Err(PushRegistrationError::ResponseTooLarge {
-                    limit: MAX_RESPONSE_BODY_BYTES,
-                    actual,
-                });
-            }
-            body.extend_from_slice(&chunk);
-        }
-        body
-    };
-
-    // reqwest's fetch-backed wasm response does not expose `chunk()`. The
-    // browser has already buffered the body, so read it once and retain the
-    // same post-read limit check used by the streaming native path.
-    #[cfg(target_arch = "wasm32")]
-    let body = {
-        let body = response.bytes().await?;
-        if body.len() > MAX_RESPONSE_BODY_BYTES {
+    let mut body = Vec::with_capacity(length.unwrap_or_default() as usize);
+    // Dropping the stream on overflow stops the native response or cancels
+    // the Fetch reader. Never drain an over-limit response, even on errors.
+    let mut chunks = response.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk?;
+        let actual = body.len().saturating_add(chunk.len());
+        if actual > MAX_RESPONSE_BODY_BYTES {
             return Err(PushRegistrationError::ResponseTooLarge {
                 limit: MAX_RESPONSE_BODY_BYTES,
-                actual: body.len(),
+                actual,
             });
         }
-        body
-    };
-
-    Ok(String::from_utf8_lossy(&body).into_owned())
+        if actual > body.capacity() {
+            let capacity = actual.next_power_of_two().min(MAX_RESPONSE_BODY_BYTES);
+            body.reserve_exact(capacity - body.len());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 /// HTTP response body plus Arkret response metadata.
