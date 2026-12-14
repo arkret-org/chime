@@ -20,6 +20,8 @@ pub struct NotificationEvalContext {
     pub notification_kind: String,
     /// The verified scope of the original event, independent of the displayed project.
     pub scope_ref: Option<ScopeRef>,
+    /// Whether the verified scope is a private Sidecar Realm.
+    pub is_sidecar: bool,
     pub strand_id: Option<StrandId>,
     pub strand_track: Option<String>,
     pub sender: Option<String>,
@@ -388,7 +390,7 @@ fn apply_dnd(
 }
 
 fn effective_watch_level(ctx: &NotificationEvalContext) -> Option<WatchLevel> {
-    if matches!(ctx.scope_ref, Some(ScopeRef::Sidecar { .. })) {
+    if ctx.is_sidecar {
         return None;
     }
     ctx.watch_level.or(ctx.realm_watch_level)
@@ -520,15 +522,7 @@ fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'
             Some(ScopeRef::Realm { realm_id }) => Some(realm_id.as_str()),
             _ => None,
         },
-        "scope_ref.sidecar_id" => match &ctx.scope_ref {
-            Some(ScopeRef::Sidecar { sidecar_id }) => Some(sidecar_id.as_str()),
-            _ => None,
-        },
-        "strand_track" | "track_name" | "strand_id"
-            if matches!(ctx.scope_ref, Some(ScopeRef::Sidecar { .. })) =>
-        {
-            None
-        }
+        "strand_track" | "track_name" | "strand_id" if ctx.is_sidecar => None,
         "kind" | "event_kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
         "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
@@ -610,19 +604,24 @@ mod tests {
 
     #[test]
     fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
-        let id = arkret_wire::SidecarId::new(
-            "ak:sidecar:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned(),
+        let private_realm = RealmId::new(
+            "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned(),
+        )
+        .unwrap();
+        let project_realm = RealmId::new(
+            "ak:realm:ASIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi".to_owned(),
         )
         .unwrap();
         let rules = parse_push_rules(&serde_json::json!({"rules":[
             {"rule_id":"project","kind":"override","enabled":true,"evaluation_locus":"client",
              "conditions":[{"kind":"strand_track","pattern":"discussion"}],"actions":["dont_notify"]},
             {"rule_id":"private","kind":"content","enabled":true,"evaluation_locus":"client",
-             "conditions":[{"kind":"field_match","field":"scope_ref.sidecar_id","pattern":id.as_str()}],
+             "conditions":[{"kind":"field_match","field":"scope_ref.realm_id","pattern":private_realm.as_str()}],
              "actions":["notify"]}
         ]})).unwrap();
         let mut ctx = NotificationEvalContext {
-            scope_ref: Some(ScopeRef::Sidecar { sidecar_id: id }),
+            scope_ref: Some(ScopeRef::realm(private_realm)),
+            is_sidecar: true,
             strand_track: Some("discussion".into()),
             realm_watch_level: Some(WatchLevel::Muted),
             is_e2ee: true,
@@ -632,10 +631,8 @@ mod tests {
         let private = evaluate_notification(Some(&rules), None, &ctx);
         assert!(private.should_notify);
         assert_eq!(private.matched_rule_id.as_deref(), Some("private"));
-        ctx.scope_ref = Some(ScopeRef::realm(
-            RealmId::new("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned())
-                .unwrap(),
-        ));
+        ctx.scope_ref = Some(ScopeRef::realm(project_realm));
+        ctx.is_sidecar = false;
         ctx.realm_watch_level = None;
         assert_eq!(
             evaluate_notification(Some(&rules), None, &ctx)
