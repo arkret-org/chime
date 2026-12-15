@@ -114,8 +114,37 @@ fn unregister_request() -> ChimePushUnregisterDeviceRequest {
 /// exercise the "missing grant" path use raw `ArkretPushClient::new`.
 fn client(base_url: impl Into<String>) -> ArkretPushClient {
     ArkretPushClient::new(base_url)
-        .with_session_grant("test-session-grant")
-        .expect("test session grant header is valid")
+        .with_dpop_session("test-session-grant", |_, _| Ok("proof.jwt".to_owned()))
+}
+
+#[tokio::test]
+async fn retry_reuses_the_registration_body_with_fresh_proof() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let outcomes = (0..2)
+        .map(|_| MockHttpOutcome {
+            status: "200 OK",
+            headers: vec![],
+            body: REGISTERED,
+        })
+        .collect();
+    let (base_url, requests) = spawn_mock_server(outcomes);
+    let count = AtomicUsize::new(0);
+    let client = ArkretPushClient::new(base_url).with_dpop_session("grant", move |url, grant| {
+        assert_eq!(url.path(), "/_arkret/edge/push/register-device");
+        assert_eq!(grant, "grant");
+        Ok(format!("proof-{}", count.fetch_add(1, Ordering::SeqCst)))
+    });
+    let request = register_request();
+    for _ in 0..2 {
+        client.register_device_with_request(&request).await.unwrap();
+    }
+    let requests = requests.lock().unwrap();
+    assert!(requests[0].contains("dpop: proof-0"));
+    assert!(requests[1].contains("dpop: proof-1"));
+    assert_eq!(
+        requests[0].split_once("\r\n\r\n").unwrap().1,
+        requests[1].split_once("\r\n\r\n").unwrap().1
+    );
 }
 
 #[tokio::test]
@@ -131,7 +160,6 @@ async fn register_success_exposes_response_context_and_headers() {
 
     let request = register_request();
     let response = client(base_url)
-        .with_bearer_token("session-secret")
         .register_device_with_request(&request)
         .await
         .unwrap();
@@ -147,12 +175,11 @@ async fn register_success_exposes_response_context_and_headers() {
 
     let raw = requests.lock().unwrap().join("\n");
     assert!(raw.contains("POST /_arkret/edge/push/register-device HTTP/1.1"));
-    assert!(raw.contains("authorization: Bearer session-secret"));
-    // CHIME-01: idempotency key, request id, operation id, and proof are
-    // header / path concerns — they ride the headers, never the
-    // canonical wire body.
-    assert!(raw.contains("idempotency-key: idem-1"));
-    assert!(raw.contains("x-arkret-request-id: ak:request:01904100-0000-7000-8000-000000000020"));
+    assert!(raw.contains("authorization: DPoP test-session-grant"));
+    assert!(raw.contains("dpop: proof.jwt"));
+    assert!(!raw.contains("idempotency-key:"));
+    assert!(!raw.contains("x-arkret-request-id:"));
+    assert!(raw.contains(r#""request_id":"ak:request:01904100-0000-7000-8000-000000000020""#));
     assert!(raw.contains("user-agent: chime/"));
 
     // CHIME-01: the POSTed body is the canonical
@@ -169,7 +196,6 @@ async fn register_success_exposes_response_context_and_headers() {
         "\"account_id\"",
         "\"principal_id\"",
         "\"station_id\"",
-        "\"request_id\"",
         "\"proof\"",
     ] {
         assert!(
@@ -194,24 +220,11 @@ async fn unregister_success() {
 
     let request = requests.lock().unwrap().join("\n");
     assert!(request.contains("POST /_arkret/edge/push/unregister-device HTTP/1.1"));
-    assert_eq!(request_header(&request, "Idempotency-Key"), Some("idem-1"));
+    assert_eq!(request_header(&request, "Idempotency-Key"), None);
+    let body = request.rsplit("\r\n\r\n").next().unwrap();
     assert_eq!(
-        request_header(&request, ARKRET_REQUEST_ID_HEADER),
-        config().request_id
-    );
-    let body = request
-        .rsplit("\r\n\r\n")
-        .next()
-        .expect("request has a body");
-    assert!(body.contains("\"device_id\":\"ak:device:01904100-0000-7000-8000-000000000005\""));
-    assert!(body.contains("\"push_key\":\"fcm:very-secret-token\""));
-    assert!(body.contains("\"app_id\":\"app.example.android\""));
-    assert!(!body.contains("push_gateway_url"));
-    assert!(!body.contains("idempotency_key"));
-    assert!(!body.contains("request_id"));
-    assert!(
-        !body.contains("\"registration_id\""),
-        "unregister wire body must not contain registration_id: {body}"
+        body,
+        r#"{"registration_id":"pushreg-01JS0KE000000000000000000"}"#
     );
 }
 
@@ -456,7 +469,7 @@ async fn error_debug_redacts_problem_detail_and_extensions() {
 }
 
 #[tokio::test]
-async fn default_register_allows_with_session_grant_header() {
+async fn default_register_uses_dpop() {
     let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
         status: "200 OK",
         headers: vec![],
@@ -464,14 +477,13 @@ async fn default_register_allows_with_session_grant_header() {
     }]);
 
     ArkretPushClient::new(base_url)
-        .with_session_grant("coauth-grant-secret")
-        .unwrap()
+        .with_dpop_session("coauth-grant-secret", |_, _| Ok("proof.jwt".to_owned()))
         .register_device_with_request(&register_request())
         .await
         .unwrap();
 
     let raw = requests.lock().unwrap().join("\n");
-    assert!(raw.contains("x-arkret-session-grant: coauth-grant-secret"));
+    assert!(raw.contains("authorization: DPoP coauth-grant-secret"));
 }
 
 #[tokio::test]
@@ -485,18 +497,13 @@ async fn default_unregister_rejects_without_session_grant() {
 }
 
 #[tokio::test]
-async fn opting_out_session_grant_allows_register_without_header() {
-    let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
-        status: "200 OK",
-        headers: vec![],
-        body: r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001"}"#,
-    }]);
-
-    ArkretPushClient::new(base_url)
-        .with_required_session_grant(false)
-        .register_device_with_request(&register_request())
-        .await
-        .unwrap();
+async fn register_without_session_is_rejected() {
+    assert!(
+        ArkretPushClient::new("https://station.example")
+            .register_device_with_request(&register_request())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -522,15 +529,16 @@ async fn does_not_retry_duplicate_conflict() {
 /// option-present arms so a future refactor that drops the
 /// `SecretString` wrapper trips this test.
 #[test]
-fn bearer_token_is_redacted_in_debug_output() {
+fn session_grant_is_redacted_in_debug_output() {
     let secret = "super-secret-session-bearer-do-not-log";
 
     let no_token = ArkretPushClient::new("https://principal.example");
     let no_token_debug = format!("{no_token:?}");
-    assert!(no_token_debug.contains("bearer_token: None"));
+    assert!(no_token_debug.contains("session_grant: None"));
     assert!(!no_token_debug.contains(secret));
 
-    let with_token = ArkretPushClient::new("https://principal.example").with_bearer_token(secret);
+    let with_token = ArkretPushClient::new("https://principal.example")
+        .with_dpop_session(secret, |_, _| Ok("proof.jwt".to_owned()));
     let debug = format!("{with_token:?}");
     assert!(
         !debug.contains(secret),
@@ -583,7 +591,7 @@ async fn register_reports_transient_errors_without_retrying() {
 }
 
 #[tokio::test]
-async fn register_generates_idempotency_key_and_selects_wire_operation() {
+async fn register_uses_only_body_intent() {
     let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
         status: "200 OK",
         headers: vec![],
@@ -597,11 +605,7 @@ async fn register_generates_idempotency_key_and_selects_wire_operation() {
         .unwrap();
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
-    assert!(
-        request_header(&requests[0], "Idempotency-Key")
-            .unwrap()
-            .starts_with("chime-sdk-")
-    );
+    assert_eq!(request_header(&requests[0], "Idempotency-Key"), None);
 }
 
 #[tokio::test]
@@ -696,6 +700,9 @@ fn request_metadata_cannot_be_overridden_by_client_headers() {
         ARKRET_REQUEST_ID_HEADER,
         "X-Arkret-Request-ID",
         "Idempotency-Key",
+        "DPoP",
+        "Authorization",
+        "X-Arkret-Session-Grant",
     ] {
         let error = ArkretPushClient::new("https://station.example")
             .with_header(name, "use-the-request-object")

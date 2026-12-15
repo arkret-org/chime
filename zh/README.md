@@ -11,5 +11,4 @@
 - push wakeup 的 blind-wakeup 校验属于 SDK
   `arkret_push_policy::blind_payload_sanitizer` 的职责，不在 chime 内。
 - media token 校验走 SDK `arkret_signatures::media`，chime 不再提供包装。
-- register/unregister 面走 bearer + session grant；请求签名与 nonce 防重放
-  属于 coland fanout signer 与 floria 验证方，chime 不再承载。
+- 注册和注销使用账号设备会话及逐次新签的 DPoP 证明。注册在正文中复用同一意图的 `request_id`，注销只发送原 `registration_id`。网关交接由 Coland 和 Floria 独立签名验签。

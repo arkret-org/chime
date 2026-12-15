@@ -30,10 +30,6 @@ pub(crate) const UNREGISTER_DEVICE_PATH: &str = "/_arkret/edge/push/unregister-d
 #[cfg(feature = "http")]
 pub(crate) const ARKRET_REQUEST_ID_HEADER: &str = "X-Arkret-Request-Id";
 
-/// Header used to carry an externally supplied coauth/coland session grant.
-#[cfg(feature = "http")]
-pub(crate) const ARKRET_SESSION_GRANT_HEADER: &str = "X-Arkret-Session-Grant";
-
 #[cfg(feature = "http")]
 const SDK_USER_AGENT: &str = concat!("chime/", env!("CARGO_PKG_VERSION"));
 #[cfg(feature = "http")]

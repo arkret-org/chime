@@ -84,10 +84,9 @@ pub struct PushDeviceConfig<'a> {
     pub display_name: Option<&'a str>,
     /// Explicit permission for provider-visible notification metadata.
     pub visible_notification_opt_in: bool,
-    /// Optional transport idempotency key. It never enters the wire body
-    /// and does not permit automatic retries.
+    /// Legacy local correlation metadata. Never forwarded to the Station.
     pub idempotency_key: Option<&'a str>,
-    /// Request id sent as `X-Arkret-Request-Id`.
+    /// Required registration intent ID. Persist and reuse it in the request body.
     pub request_id: Option<&'a str>,
 }
 
@@ -116,11 +115,7 @@ impl fmt::Debug for PushDeviceConfig<'_> {
 ///
 /// **This is NOT a wire body.** The canonical `register-device` request
 /// body is [`arkret_models_integration::PushRegisterDeviceRequestBody`] and is the only thing
-/// ever serialized onto the wire — chime derives it from this builder via
-/// [`Self::to_sdk_request`]. The transport-only fields carried here
-/// (`idempotency_key`, `request_id`) ride HTTP headers, never the body
-/// (`push-operations.schema.json` sets `additionalProperties:false` on the
-/// canonical body; `service-http-binding.md:211-212`). The
+/// ever serialized onto the wire. The registration intent ID travels in the body.
 /// `Serialize`/`Deserialize` derives exist only so hosts can persist a
 /// pending request body; the resulting JSON is private SDK state, **never**
 /// a notify/register wire body. Always route through
@@ -178,6 +173,15 @@ impl ChimePushRegisterDeviceRequest {
     ) -> Result<arkret_models_integration::PushRegisterDeviceRequestBody, PushRegistrationError>
     {
         Ok(arkret_models_integration::PushRegisterDeviceRequestBody {
+            request_id: arkret_wire::RequestId::new(
+                self.request_id
+                    .clone()
+                    .ok_or(PushRegistrationError::MissingField("request_id"))?,
+            )
+            .map_err(|error| PushRegistrationError::InvalidField {
+                field: "request_id",
+                reason: error.to_string(),
+            })?,
             device_id: arkret_wire::DeviceId::new(self.device_id.clone()).map_err(|error| {
                 PushRegistrationError::InvalidField {
                     field: "device_id",
@@ -204,17 +208,7 @@ impl ChimePushRegisterDeviceRequest {
 /// **This is NOT a wire body.** The canonical `unregister-device` request
 /// body is [`arkret_models_integration::PushUnregisterDeviceRequestBody`] and is the only
 /// thing serialized onto the wire — chime derives it from this builder via
-/// [`Self::to_sdk_request`], which keeps only `{device_id, push_key?,
-/// app_id?}`. The remaining fields here (`account_id`,
-/// `registration_id`, `push_gateway`, `push_key_hash`, `push_key_preview`,
-/// `idempotency_key`, `request_id`) are correlation / transport
-/// metadata that ride HTTP headers or local state — never the body
-/// (`push-operations.schema.json` sets `additionalProperties:false`;
-/// `service-http-binding.md:211-212`). The `Serialize`/`Deserialize`
-/// derives exist only so hosts can persist a pending request body; the
-/// resulting JSON is private SDK state, **never** an unregister wire body.
-/// Always route through [`Self::to_sdk_request`] before POSTing.
-/// `account_id` stays exclusively in local state, never Station HTTP headers.
+/// [`Self::to_sdk_request`], which transmits only the installation ID.
 ///
 /// Stability: v1 development phase; the shape may change aggressively.
 /// Build via `ChimePushUnregisterDeviceRequest { ..Default::default() }`
@@ -272,25 +266,15 @@ impl ChimePushUnregisterDeviceRequest {
     ) -> Result<arkret_models_integration::PushUnregisterDeviceRequestBody, PushRegistrationError>
     {
         Ok(arkret_models_integration::PushUnregisterDeviceRequestBody {
-            device_id: arkret_wire::DeviceId::new(self.device_id.clone()).map_err(|error| {
-                PushRegistrationError::InvalidField {
-                    field: "device_id",
-                    reason: error.to_string(),
-                }
+            registration_id: arkret_models_integration::PushRegistrationId::new(
+                self.registration_id
+                    .clone()
+                    .ok_or(PushRegistrationError::MissingField("registration_id"))?,
+            )
+            .map_err(|error| PushRegistrationError::InvalidField {
+                field: "registration_id",
+                reason: error.to_string(),
             })?,
-            push_key: self
-                .push_key
-                .as_ref()
-                .map(|push_key| {
-                    arkret_models_integration::PushKey::new(push_key.clone()).map_err(|error| {
-                        PushRegistrationError::InvalidField {
-                            field: "push_key",
-                            reason: error.to_string(),
-                        }
-                    })
-                })
-                .transpose()?,
-            app_id: self.app_id.clone(),
         })
     }
 }

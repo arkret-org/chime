@@ -9,8 +9,8 @@
 - Drop the request-signing surface (`PushRequestSigningContext`,
   `PushRequestSigningOptions`, `content_digest_sha256`, `NonceTracker`,
   the signing-context builders, and the signed-header constants): the
-  register/unregister face is bearer + session grant per the spec
-  security scheme, and notify-direction signing lives in coland/floria.
+  register/unregister endpoints require a DPoP-bound device grant.
+  Coland and Floria sign and verify Gateway handoffs independently.
 - Drop the unconsumed `PushRoute` model, the storage trait surface
   (`PushPreferencesStore`, `PushRegistrationStore`,
   `MemoizingPushPreferencesStore`), token-rotation and repair planning,

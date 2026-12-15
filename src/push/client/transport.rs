@@ -7,7 +7,6 @@ use super::super::errors::{PushRegistrationError, classify_http_error};
 use super::super::urls::try_station_api_url;
 use super::super::{ARKRET_REQUEST_ID_HEADER, RETRY_AFTER_HEADER};
 use super::core::ArkretPushClient;
-use super::idempotency::generate_idempotency_key;
 
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
@@ -54,19 +53,12 @@ pub struct ArkretHttpResponse<T> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn default_http_client() -> reqwest::Client {
-    // Disable redirect-following: the push register/unregister/describe
-    // calls are protocol-face POST/GET that never legitimately need a
-    // client redirect. reqwest only strips the standard
-    // Authorization/Cookie/Proxy-Authorization headers on a cross-host
-    // redirect, NOT custom headers — so following a 3xx would re-send
-    // the credential-bearing `x-arkret-session-grant` and HTTP Message
-    // Signature headers to the redirect target. We fail-close on any
-    // 3xx instead. Hosts injecting their own client via
-    // `with_http_client` should apply the same policy.
+    // A proof is bound to this Station URL. Reject redirects instead of
+    // forwarding the grant or proof to another destination.
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .expect("initialize non-redirecting push transport")
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -101,17 +93,11 @@ impl ArkretPushClient {
         &self,
         path: &str,
         body: &T,
-        idempotency_key: Option<&str>,
-        request_id: Option<&str>,
     ) -> Result<ArkretHttpResponse<R>, PushRegistrationError>
     where
         T: Serialize + ?Sized,
         R: PushResponse,
     {
-        let idempotency_key = idempotency_key
-            .map(str::to_owned)
-            .unwrap_or_else(generate_idempotency_key);
-        let idempotency_key = Some(idempotency_key.as_str());
         let url = try_station_api_url(&self.station_base_url, path)?;
         let body_bytes = arkret_canonical::canonical_json_bytes(body).map_err(|error| {
             PushRegistrationError::InvalidField {
@@ -119,36 +105,38 @@ impl ArkretPushClient {
                 reason: format!("request body is not canonical-JSON encodable: {error}"),
             }
         })?;
+        let token = self
+            .session_grant
+            .as_ref()
+            .ok_or(PushRegistrationError::MissingField("session_grant"))?
+            .expose();
+        if token.trim().is_empty() {
+            return Err(PushRegistrationError::MissingField("session_grant"));
+        }
+        let signer = self
+            .proof_signer
+            .as_ref()
+            .ok_or(PushRegistrationError::MissingField("dpop"))?;
+        let target =
+            url::Url::parse(&url).map_err(|error| PushRegistrationError::InvalidField {
+                field: "station_url",
+                reason: error.to_string(),
+            })?;
+        let proof = signer(&target, token)?;
+        if proof.trim().is_empty() {
+            return Err(PushRegistrationError::MissingField("dpop"));
+        }
         let mut request = self
             .http
-            .post(url)
+            .post(target)
+            .header(reqwest::header::AUTHORIZATION, format!("DPoP {token}"))
+            .header("DPoP", proof)
             .header(reqwest::header::USER_AGENT, self.user_agent.as_str())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body_bytes);
 
         if let Some(timeout) = self.timeout {
             request = request.timeout(timeout);
-        }
-
-        if let Some(token) = &self.bearer_token {
-            // `SecretString::expose` is the one and only sanctioned
-            // place to materialise the bearer secret — it is consumed
-            // immediately by reqwest's builder. Do not stash the
-            // returned `&str` elsewhere.
-            request = request.bearer_auth(token.expose());
-        }
-
-        if let Some(idempotency_key) = idempotency_key {
-            request = request.header("Idempotency-Key", idempotency_key);
-        }
-
-        if let Some(request_id) = request_id {
-            let request_id = reqwest::header::HeaderValue::from_str(request_id).map_err(|_| {
-                PushRegistrationError::InvalidHeader {
-                    name: ARKRET_REQUEST_ID_HEADER.to_owned(),
-                }
-            })?;
-            request = request.header(ARKRET_REQUEST_ID_HEADER, request_id);
         }
 
         for (name, value) in &self.headers {

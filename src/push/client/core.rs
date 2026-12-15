@@ -6,24 +6,22 @@ use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDe
 use super::super::errors::PushRegistrationError;
 use super::super::urls::redact_url;
 use super::super::wire::{ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest};
-use super::super::{
-    ARKRET_SESSION_GRANT_HEADER, REGISTER_DEVICE_PATH, SDK_USER_AGENT, UNREGISTER_DEVICE_PATH,
-};
+use super::super::{REGISTER_DEVICE_PATH, SDK_USER_AGENT, UNREGISTER_DEVICE_PATH};
 use super::secret::SecretString;
 use super::transport::{ArkretHttpResponse, default_http_client};
+
+type ProofSigner =
+    std::sync::Arc<dyn Fn(&url::Url, &str) -> Result<String, PushRegistrationError> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ArkretPushClient {
     pub(super) http: reqwest::Client,
     pub(super) station_base_url: String,
-    // A.5 #2 — bearer token is held in a zeroize-on-drop wrapper so
-    // it does not linger in freed heap allocations after the client is
-    // dropped. The Debug impl below redacts it.
-    pub(super) bearer_token: Option<SecretString>,
+    pub(super) session_grant: Option<SecretString>,
+    pub(super) proof_signer: Option<ProofSigner>,
     pub(super) timeout: Option<Duration>,
     pub(super) user_agent: String,
     pub(super) headers: Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
-    pub(super) require_session_grant: bool,
 }
 
 impl fmt::Debug for ArkretPushClient {
@@ -32,14 +30,13 @@ impl fmt::Debug for ArkretPushClient {
         // so handing the `Option<SecretString>` straight to
         // `debug_struct` cannot leak the token. The explicit cast to
         // `Option<&SecretString>` makes that contract grep-able.
-        let bearer: Option<&SecretString> = self.bearer_token.as_ref();
+        let grant: Option<&SecretString> = self.session_grant.as_ref();
         f.debug_struct("ArkretPushClient")
             .field("station_base_url", &redact_url(&self.station_base_url))
-            .field("bearer_token", &bearer)
+            .field("session_grant", &grant)
             .field("timeout", &self.timeout)
             .field("user_agent", &self.user_agent)
             .field("header_count", &self.headers.len())
-            .field("require_session_grant", &self.require_session_grant)
             .finish()
     }
 }
@@ -54,19 +51,25 @@ impl ArkretPushClient {
         Self {
             http: default_http_client(),
             station_base_url: station_base_url.into(),
-            bearer_token: None,
+            session_grant: None,
             timeout: None,
             user_agent: SDK_USER_AGENT.to_owned(),
             headers: Vec::new(),
-            // Default: register/unregister fail-closed unless the caller
-            // attaches a session grant. Tests / dev sandboxes that want to
-            // opt out can call `.with_required_session_grant(false)`.
-            require_session_grant: true,
+            proof_signer: None,
         }
     }
 
-    pub fn with_bearer_token(mut self, token: impl Into<String>) -> Self {
-        self.bearer_token = Some(SecretString::new(token));
+    /// The signer must issue a new proof for this POST URL and the supplied grant.
+    pub fn with_dpop_session(
+        mut self,
+        grant: impl Into<String>,
+        signer: impl Fn(&url::Url, &str) -> Result<String, PushRegistrationError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.session_grant = Some(SecretString::new(grant));
+        self.proof_signer = Some(std::sync::Arc::new(signer));
         self
     }
 
@@ -75,32 +78,7 @@ impl ArkretPushClient {
         self
     }
 
-    pub fn with_session_grant(
-        self,
-        session_grant: impl AsRef<str>,
-    ) -> Result<Self, PushRegistrationError> {
-        self.with_header(ARKRET_SESSION_GRANT_HEADER, session_grant)
-    }
-
-    /// Toggle the session-grant requirement for register/unregister calls.
-    ///
-    /// **Default is `true`.** When required, the client fail-closes with
-    /// [`PushRegistrationError::MissingField`] (with field
-    /// `"session_grant"`) before sending any request unless an
-    /// `X-Arkret-Session-Grant` header has been attached via
-    /// [`with_session_grant`](Self::with_session_grant) or
-    /// [`with_header`](Self::with_header).
-    ///
-    /// Pass `false` for development sandboxes or test fixtures that
-    /// intentionally skip coland session binding.
-    pub fn with_required_session_grant(mut self, required: bool) -> Self {
-        self.require_session_grant = required;
-        self
-    }
-
-    /// Add a caller-supplied header, for example an externally signed
-    /// session-grant proof. Request IDs and idempotency keys belong on the
-    /// pre-built request and cannot be supplied through this header list.
+    /// Transport metadata cannot override grant, proof or operation identity.
     pub fn with_header(
         mut self,
         name: impl AsRef<str>,
@@ -113,7 +91,11 @@ impl ArkretPushClient {
                     name: name_raw.to_owned(),
                 }
             })?;
-        if header_name == super::super::ARKRET_REQUEST_ID_HEADER || header_name == "idempotency-key"
+        if header_name == super::super::ARKRET_REQUEST_ID_HEADER
+            || matches!(
+                header_name.as_str(),
+                "idempotency-key" | "authorization" | "dpop" | "x-arkret-session-grant"
+            )
         {
             return Err(PushRegistrationError::InvalidHeader {
                 name: name_raw.to_owned(),
@@ -130,8 +112,7 @@ impl ArkretPushClient {
     }
 
     /// Post a pre-built [`ChimePushRegisterDeviceRequest`] through the
-    /// configured client (session-grant header and
-    /// caller-supplied headers all honored). Use this when callers
+    /// configured client with a fresh DPoP proof. Use this when callers
     /// already constructed the wire body — typically because they
     /// built it in one place and post in
     /// another (inkson's register strand does this) — via
@@ -141,18 +122,10 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushRegisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushRegisterDeviceResponseBody>, PushRegistrationError> {
-        self.assert_session_grant_if_required()?;
         let sdk_body = body.to_sdk_request()?;
         let response: ArkretHttpResponse<
             arkret_models_integration::PushRegisterDeviceResponseBody,
-        > = self
-            .post_json(
-                REGISTER_DEVICE_PATH,
-                &sdk_body,
-                body.idempotency_key.as_deref(),
-                body.request_id.as_deref(),
-            )
-            .await?;
+        > = self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
 
         tracing::info!(
             platform = body.platform.as_deref().unwrap_or("unspecified"),
@@ -171,30 +144,9 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushUnregisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushUnregisterDeviceResponseBody>, PushRegistrationError> {
-        self.assert_session_grant_if_required()?;
         let sdk_body = body.to_sdk_request()?;
-        let response = self
-            .post_json(
-                UNREGISTER_DEVICE_PATH,
-                &sdk_body,
-                body.idempotency_key.as_deref(),
-                body.request_id.as_deref(),
-            )
-            .await?;
+        let response = self.post_json(UNREGISTER_DEVICE_PATH, &sdk_body).await?;
 
         Ok(response)
-    }
-
-    pub(super) fn assert_session_grant_if_required(&self) -> Result<(), PushRegistrationError> {
-        if self.require_session_grant && !self.has_header(ARKRET_SESSION_GRANT_HEADER) {
-            return Err(PushRegistrationError::MissingField("session_grant"));
-        }
-        Ok(())
-    }
-
-    fn has_header(&self, name: &str) -> bool {
-        self.headers
-            .iter()
-            .any(|(header_name, _)| header_name.as_str().eq_ignore_ascii_case(name))
     }
 }
