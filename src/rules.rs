@@ -604,14 +604,12 @@ mod tests {
 
     #[test]
     fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
-        let private_realm = RealmId::new(
-            "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned(),
-        )
-        .unwrap();
-        let project_realm = RealmId::new(
-            "ak:realm:ASIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi".to_owned(),
-        )
-        .unwrap();
+        let private_realm =
+            RealmId::new("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI".to_owned())
+                .unwrap();
+        let project_realm =
+            RealmId::new("ak:realm:ASIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi".to_owned())
+                .unwrap();
         let rules = parse_push_rules(&serde_json::json!({"rules":[
             {"rule_id":"project","kind":"override","enabled":true,"evaluation_locus":"client",
              "conditions":[{"kind":"strand_track","pattern":"discussion"}],"actions":["dont_notify"]},
