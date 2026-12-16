@@ -45,6 +45,8 @@ pub enum PushErrorKind {
     HistoricalOnly,
 }
 
+const HISTORICAL_ONLY_REASON: &str = "historical_only";
+
 impl PushErrorKind {
     /// Map a Arkret `bridge/describe.failure_reason_codes` string to a stable kind.
     ///
@@ -103,10 +105,7 @@ impl PushErrorKind {
                 arkret_wire::ErrorCode::PARAM_INVALID,
                 PushErrorKind::SchemaViolation,
             ),
-            (
-                arkret_wire::ReasonCode::HISTORICAL_ONLY,
-                PushErrorKind::HistoricalOnly,
-            ),
+            (HISTORICAL_ONLY_REASON, PushErrorKind::HistoricalOnly),
         ];
         if let Some(&(_, kind)) = CODE_MAP.iter().find(|(c, _)| *c == code) {
             return Some(kind);
@@ -378,18 +377,15 @@ mod tests {
     #[test]
     fn historical_only_code_classifies() {
         assert_eq!(
-            PushErrorKind::from_failure_reason_code(arkret_wire::ReasonCode::HISTORICAL_ONLY),
+            PushErrorKind::from_failure_reason_code(HISTORICAL_ONLY_REASON),
             Some(PushErrorKind::HistoricalOnly)
         );
     }
 
     #[test]
     fn historical_only_maps_200() {
-        let envelope = Problem::from_code(
-            arkret_wire::ReasonCode::HISTORICAL_ONLY.to_owned(),
-            "diagnostic",
-        )
-        .with_instance("ak:request:01904100-0000-7000-8000-000000000012");
+        let envelope = Problem::from_code(HISTORICAL_ONLY_REASON.to_owned(), "diagnostic")
+            .with_instance("ak:request:01904100-0000-7000-8000-000000000012");
         assert_eq!(
             classify_http_error(200, Some(&envelope)),
             PushErrorKind::HistoricalOnly
