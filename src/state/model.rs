@@ -14,6 +14,7 @@ use crate::{ChimePushRegisterDeviceRequest, GatewayBinding, redact_push_key};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PushRegistrationState {
+    pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
     pub registration_id: Option<OpaqueLocalId>,
@@ -70,6 +71,11 @@ pub fn hash_push_key(push_key: &str) -> String {
 /// };
 /// let request = build_register_device_request(&config, &binding, &prefs).unwrap();
 /// let response = PushRegisterDeviceResponseBody {
+///     revision: 1,
+///     accepted_event_id: arkret_wire::EventId::from_digest(
+///         arkret_canonical::DigestSuite::Sha256,
+///         [7; 32],
+///     ),
 ///     push_target_id: arkret_wire::PushTargetId::new(
 ///         "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
 ///     )
@@ -94,6 +100,7 @@ pub fn build_registration_state(
 ) -> PushRegistrationState {
     PushRegistrationState {
         account_id: request.account_id.clone(),
+        revision: response.revision,
         registration_id: Some(response.registration_id.clone().into()),
         device_id: request.device_id.clone(),
         platform: request.platform.clone(),
@@ -128,6 +135,11 @@ mod tests {
         let request =
             build_register_device_request(&config("fcm:new-token"), &binding(), &prefs()).unwrap();
         let response = PushRegisterDeviceResponseBody {
+            revision: 1,
+            accepted_event_id: arkret_wire::EventId::from_digest(
+                arkret_canonical::DigestSuite::Sha256,
+                [7; 32],
+            ),
             // Server-derived pairwise pseudonym (required by the SDK wire
             // model); the registration-state builder does not read it.
             push_target_id: arkret_wire::PushTargetId::new(
@@ -176,11 +188,8 @@ mod tests {
         other.account_id.as_mut().unwrap().station_id =
             arkret_wire::DidCoreId::new("ak:did_core:web:other-station.example").unwrap();
         assert_ne!(request.account_id, other.account_id);
-        let wire = serde_json::to_value(request.to_sdk_request().unwrap()).unwrap();
-        assert_eq!(
-            wire,
-            serde_json::to_value(other.to_sdk_request().unwrap()).unwrap()
-        );
+        let wire = serde_json::to_value(request.intent().unwrap()).unwrap();
+        assert_eq!(wire, serde_json::to_value(other.intent().unwrap()).unwrap());
         assert!(wire.get("account_id").is_none());
         assert!(wire.get("principal_id").is_none());
         let mut persisted = serde_json::to_value(&request).unwrap();

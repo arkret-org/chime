@@ -86,6 +86,7 @@ reqwest = { workspace = true, features = ["rustls"], optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
+arkret-wire = { workspace = true, features = ["test-support"] }
 proptest = { workspace = true, default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 

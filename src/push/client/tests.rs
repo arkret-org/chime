@@ -12,7 +12,10 @@ use super::super::{ARKRET_REQUEST_ID_HEADER, RETRY_AFTER_HEADER};
 use super::core::ArkretPushClient;
 use crate::PushPreferences;
 
-const REGISTERED: &str = r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z"}"#;
+static REGISTERED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    serde_json::json!({
+"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z","revision":1,"accepted_event_id":register_request().event.unwrap().event_id}).to_string()
+});
 
 struct MockHttpOutcome {
     status: &'static str,
@@ -99,12 +102,60 @@ fn binding() -> crate::GatewayBinding {
     )
 }
 
+fn route_event(digest: arkret_wire::Hash, revoked: bool) -> arkret_wire::Event {
+    use arkret_wire::{ActorId, DidUrl, EventId, ProducerEventProof, RealmId, ScopeRef};
+    let device = config().device_id;
+    let account = config().account_id.unwrap();
+    let mut payload = serde_json::json!({"account_id":account,"device_id":device,"push_route":"gateway:test","expected_server_revision":u64::from(revoked),"registration_intent_digest":digest});
+    if revoked {
+        payload["revoked"] = true.into();
+    } else {
+        payload["push_gateway_id"] = "ak:did_core:web:push.example.com".into();
+        payload["encryption_key"] = "public-key".into();
+        payload["capabilities"] = serde_json::json!(["blind_wakeup"]);
+    }
+    let realm_id = RealmId::from_event_id(&EventId::from_digest(
+        arkret_canonical::DigestSuite::Sha256,
+        [4; 32],
+    ));
+    let created_at = "2026-04-26T00:00:00.000Z".parse().unwrap();
+    let mut event = arkret_wire::test_support::raw_event_for_actor_at(
+        "ak.device.push_route",
+        ScopeRef::Realm { realm_id },
+        ActorId::account(account),
+        payload,
+        created_at,
+    )
+    .unwrap();
+    event.producer_proof = Some(ProducerEventProof {
+        verification_method: DidUrl::new(format!("did:web:alice.example#{device}")).unwrap(),
+        created_at,
+        domain: None,
+        audience: None,
+        proof_purpose: None,
+        signature: None,
+        jws: Some(arkret_wire::test_support::structural_only_detached_jws(
+            &digest,
+        )),
+    });
+    event
+}
 fn register_request() -> ChimePushRegisterDeviceRequest {
-    build_register_device_request(&config(), &binding(), &prefs()).unwrap()
+    let mut request = build_register_device_request(&config(), &binding(), &prefs()).unwrap();
+    request.event = Some(route_event(
+        request.registration_intent_digest().unwrap(),
+        false,
+    ));
+    request
 }
 
 fn unregister_request() -> ChimePushUnregisterDeviceRequest {
-    build_unregister_device_request(&config(), &binding(), &prefs()).unwrap()
+    let mut request = build_unregister_device_request(&config(), &binding(), &prefs()).unwrap();
+    request.event = Some(route_event(
+        request.registration_intent_digest().unwrap(),
+        true,
+    ));
+    request
 }
 
 /// Build a happy-path client with a dummy session grant pre-attached.
@@ -124,13 +175,16 @@ async fn retry_reuses_the_registration_body_with_fresh_proof() {
         .map(|_| MockHttpOutcome {
             status: "200 OK",
             headers: vec![],
-            body: REGISTERED,
+            body: &REGISTERED,
         })
         .collect();
     let (base_url, requests) = spawn_mock_server(outcomes);
     let count = AtomicUsize::new(0);
     let client = ArkretPushClient::new(base_url).with_dpop_session("grant", move |url, grant| {
-        assert_eq!(url.path(), "/_arkret/edge/push/register-device");
+        assert_eq!(
+            url.path(),
+            "/_arkret/edge/push/device-registrations/register"
+        );
         assert_eq!(grant, "grant");
         Ok(format!("proof-{}", count.fetch_add(1, Ordering::SeqCst)))
     });
@@ -155,7 +209,7 @@ async fn register_success_exposes_response_context_and_headers() {
             ARKRET_REQUEST_ID_HEADER,
             "ak:request:01904100-0000-7000-8000-000000000021",
         )],
-        body: REGISTERED,
+        body: &REGISTERED,
     }]);
 
     let request = register_request();
@@ -174,7 +228,7 @@ async fn register_success_exposes_response_context_and_headers() {
     );
 
     let raw = requests.lock().unwrap().join("\n");
-    assert!(raw.contains("POST /_arkret/edge/push/register-device HTTP/1.1"));
+    assert!(raw.contains("POST /_arkret/edge/push/device-registrations/register HTTP/1.1"));
     assert!(raw.contains("authorization: DPoP test-session-grant"));
     assert!(raw.contains("dpop: proof.jwt"));
     assert!(!raw.contains("idempotency-key:"));
@@ -199,7 +253,10 @@ async fn register_success_exposes_response_context_and_headers() {
         "\"proof\"",
     ] {
         assert!(
-            !body.contains(forbidden),
+            serde_json::from_str::<serde_json::Value>(body)
+                .unwrap()
+                .get(forbidden.trim_matches('"'))
+                .is_none(),
             "register wire body must not contain {forbidden}: {body}"
         );
     }
@@ -219,12 +276,12 @@ async fn unregister_success() {
         .unwrap();
 
     let request = requests.lock().unwrap().join("\n");
-    assert!(request.contains("POST /_arkret/edge/push/unregister-device HTTP/1.1"));
+    assert!(request.contains("POST /_arkret/edge/push/device-registrations/unregister HTTP/1.1"));
     assert_eq!(request_header(&request, "Idempotency-Key"), None);
     let body = request.rsplit("\r\n\r\n").next().unwrap();
     assert_eq!(
-        body,
-        r#"{"registration_id":"pushreg-01JS0KE000000000000000000"}"#
+        serde_json::from_str::<serde_json::Value>(body).unwrap(),
+        serde_json::to_value(unregister_request().to_sdk_request().unwrap()).unwrap()
     );
 }
 
@@ -473,7 +530,7 @@ async fn default_register_uses_dpop() {
     let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
         status: "200 OK",
         headers: vec![],
-        body: r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001"}"#,
+        body: &REGISTERED,
     }]);
 
     ArkretPushClient::new(base_url)
@@ -595,7 +652,7 @@ async fn register_uses_only_body_intent() {
     let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
         status: "200 OK",
         headers: vec![],
-        body: r#"{"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001"}"#,
+        body: &REGISTERED,
     }]);
     let mut request = register_request();
     request.idempotency_key = None;

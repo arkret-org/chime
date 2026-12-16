@@ -16,13 +16,14 @@ mod wire;
 
 // -- Path constants ---------------------------------------------------------
 
-/// Arkret HTTP path for `ak.edge.push.command.register_device.v1`.
+/// Arkret HTTP path for `ak.edge.push.device_registration.command.register.v1`.
 #[cfg(feature = "http")]
-pub(crate) const REGISTER_DEVICE_PATH: &str = "/_arkret/edge/push/register-device";
+pub(crate) const REGISTER_DEVICE_PATH: &str = "/_arkret/edge/push/device-registrations/register";
 
-/// Arkret HTTP path for `ak.edge.push.command.unregister_device.v1`.
+/// Arkret HTTP path for `ak.edge.push.device_registration.command.unregister.v1`.
 #[cfg(feature = "http")]
-pub(crate) const UNREGISTER_DEVICE_PATH: &str = "/_arkret/edge/push/unregister-device";
+pub(crate) const UNREGISTER_DEVICE_PATH: &str =
+    "/_arkret/edge/push/device-registrations/unregister";
 
 // -- Header constants -------------------------------------------------------
 

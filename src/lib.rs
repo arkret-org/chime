@@ -20,7 +20,8 @@
 //! ## Features
 //!
 //! - `http` - enables `ArkretPushClient`, a small reqwest-based helper for `POST
-//!   /_arkret/edge/push/register-device` and `POST /_arkret/edge/push/unregister-device`.
+//!   /_arkret/edge/push/device-registrations/register` and `POST
+//!   /_arkret/edge/push/device-registrations/unregister`.
 
 use serde::{Deserialize, Serialize};
 

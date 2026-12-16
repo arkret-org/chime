@@ -122,14 +122,31 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushRegisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushRegisterDeviceResponseBody>, PushRegistrationError> {
+        if self
+            .session_grant
+            .as_ref()
+            .is_none_or(|grant| grant.expose().trim().is_empty())
+        {
+            return Err(PushRegistrationError::MissingField("session_grant"));
+        }
         let sdk_body = body.to_sdk_request()?;
         let response: ArkretHttpResponse<
             arkret_models_integration::PushRegisterDeviceResponseBody,
         > = self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
 
+        if response.body.accepted_event_id != sdk_body.event.event_id
+            || Some(response.body.revision) != sdk_body.expected_response_revision().ok()
+        {
+            return Err(PushRegistrationError::InvalidField {
+                field: "accepted_event_id",
+                reason: "registration result does not identify the signed route and revision"
+                    .into(),
+            });
+        }
         tracing::info!(
             platform = body.platform.as_deref().unwrap_or("unspecified"),
-            operation_id = arkret_wire::ServiceOperationId::EDGE_PUSH_COMMAND_REGISTER_DEVICE_V1,
+            operation_id =
+                arkret_wire::ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1,
             request_id = response.request_id.as_deref(),
             "Arkret push device registered (prebuilt body)"
         );
@@ -144,6 +161,13 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushUnregisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushUnregisterDeviceResponseBody>, PushRegistrationError> {
+        if self
+            .session_grant
+            .as_ref()
+            .is_none_or(|grant| grant.expose().trim().is_empty())
+        {
+            return Err(PushRegistrationError::MissingField("session_grant"));
+        }
         let sdk_body = body.to_sdk_request()?;
         let response = self.post_json(UNREGISTER_DEVICE_PATH, &sdk_body).await?;
 

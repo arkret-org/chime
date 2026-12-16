@@ -369,11 +369,11 @@ mod tests {
 
         assert_eq!(
             arkret_api_url("https://server.example", REGISTER_DEVICE_PATH),
-            "https://server.example/_arkret/edge/push/register-device"
+            "https://server.example/_arkret/edge/push/device-registrations/register"
         );
         assert_eq!(
             arkret_api_url("https://server.example/_arkret", REGISTER_DEVICE_PATH),
-            "https://server.example/_arkret/edge/push/register-device"
+            "https://server.example/_arkret/edge/push/device-registrations/register"
         );
     }
 

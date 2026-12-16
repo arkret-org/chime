@@ -389,22 +389,22 @@ mod tests {
         );
         let prefs = PushPreferences::default();
         let blind = build_register_device_request(&device, &binding, &prefs).unwrap();
-        assert!(!blind.to_sdk_request().unwrap().visible_notification_opt_in);
+        assert!(blind.to_sdk_request().is_err());
+        assert_eq!(
+            blind.intent().unwrap().visible_notification_opt_in,
+            Some(false)
+        );
         device.visible_notification_opt_in = true;
         let visible = build_register_device_request(&device, &binding, &prefs).unwrap();
-        assert!(
-            visible
-                .to_sdk_request()
-                .unwrap()
-                .visible_notification_opt_in
+        assert_eq!(
+            visible.intent().unwrap().visible_notification_opt_in,
+            Some(true)
         );
         let persisted = serde_json::to_string(&visible).unwrap();
         let restored: ChimePushRegisterDeviceRequest = serde_json::from_str(&persisted).unwrap();
-        assert!(
-            restored
-                .to_sdk_request()
-                .unwrap()
-                .visible_notification_opt_in
+        assert_eq!(
+            restored.intent().unwrap().visible_notification_opt_in,
+            Some(true)
         );
     }
 }

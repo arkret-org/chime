@@ -1,5 +1,5 @@
-//! Wire DTOs for `ak.edge.push.command.register_device.v1` /
-//! `ak.edge.push.command.unregister_device.v1`.
+//! Wire DTOs for `ak.edge.push.device_registration.command.register.v1` /
+//! `ak.edge.push.device_registration.command.unregister.v1`.
 //!
 //! ## Stability
 //!
@@ -129,6 +129,8 @@ impl fmt::Debug for PushDeviceConfig<'_> {
 #[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ChimePushRegisterDeviceRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<arkret_wire::Event>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
     pub device_id: String,
@@ -168,11 +170,10 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
 }
 
 impl ChimePushRegisterDeviceRequest {
-    pub fn to_sdk_request(
+    pub fn intent(
         &self,
-    ) -> Result<arkret_models_integration::PushRegisterDeviceRequestBody, PushRegistrationError>
-    {
-        Ok(arkret_models_integration::PushRegisterDeviceRequestBody {
+    ) -> Result<arkret_models_integration::PushRegisterDeviceIntent, PushRegistrationError> {
+        Ok(arkret_models_integration::PushRegisterDeviceIntent {
             request_id: arkret_wire::RequestId::new(
                 self.request_id
                     .clone()
@@ -198,8 +199,41 @@ impl ChimePushRegisterDeviceRequest {
             platform: self.platform.clone(),
             app_id: self.app_id.clone(),
             display_name: self.display_name.clone(),
-            visible_notification_opt_in: self.visible_notification_opt_in,
+            visible_notification_opt_in: Some(self.visible_notification_opt_in),
         })
+    }
+    pub fn registration_intent_digest(&self) -> Result<arkret_wire::Hash, PushRegistrationError> {
+        self.intent()?
+            .registration_intent_digest()
+            .map_err(|error| PushRegistrationError::InvalidField {
+                field: "registration_intent_digest",
+                reason: error.to_string(),
+            })
+    }
+    pub fn to_sdk_request(
+        &self,
+    ) -> Result<arkret_models_integration::PushRegisterDeviceRequestBody, PushRegistrationError>
+    {
+        let intent = self.intent()?;
+        let event = self
+            .event
+            .clone()
+            .ok_or(PushRegistrationError::MissingField("event"))?;
+        let error = |reason: String| PushRegistrationError::InvalidField {
+            field: "event",
+            reason,
+        };
+        if self.account_id.is_none()
+            || event.actor_id.as_account_id() != self.account_id.as_ref()
+            || event.payload.get("device_id").and_then(|v| v.as_str())
+                != Some(self.device_id.as_str())
+        {
+            return Err(error("event differs from push account or device".into()));
+        }
+        let body = intent.with_event(event);
+        body.expected_response_revision()
+            .map_err(|e| error(e.to_string()))?;
+        Ok(body)
     }
 }
 
@@ -208,7 +242,7 @@ impl ChimePushRegisterDeviceRequest {
 /// **This is NOT a wire body.** The canonical `unregister-device` request
 /// body is [`arkret_models_integration::PushUnregisterDeviceRequestBody`] and is the only
 /// thing serialized onto the wire — chime derives it from this builder via
-/// [`Self::to_sdk_request`], which transmits only the installation ID.
+/// [`Self::to_sdk_request`], which transmits the installation ID and signed revocation.
 ///
 /// Stability: v1 development phase; the shape may change aggressively.
 /// Build via `ChimePushUnregisterDeviceRequest { ..Default::default() }`
@@ -217,6 +251,8 @@ impl ChimePushRegisterDeviceRequest {
 #[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ChimePushUnregisterDeviceRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<arkret_wire::Event>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
     pub device_id: String,
@@ -261,11 +297,10 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
 }
 
 impl ChimePushUnregisterDeviceRequest {
-    pub fn to_sdk_request(
+    pub fn intent(
         &self,
-    ) -> Result<arkret_models_integration::PushUnregisterDeviceRequestBody, PushRegistrationError>
-    {
-        Ok(arkret_models_integration::PushUnregisterDeviceRequestBody {
+    ) -> Result<arkret_models_integration::PushUnregisterDeviceIntent, PushRegistrationError> {
+        Ok(arkret_models_integration::PushUnregisterDeviceIntent {
             registration_id: arkret_models_integration::PushRegistrationId::new(
                 self.registration_id
                     .clone()
@@ -276,6 +311,38 @@ impl ChimePushUnregisterDeviceRequest {
                 reason: error.to_string(),
             })?,
         })
+    }
+    pub fn registration_intent_digest(&self) -> Result<arkret_wire::Hash, PushRegistrationError> {
+        self.intent()?
+            .registration_intent_digest()
+            .map_err(|error| PushRegistrationError::InvalidField {
+                field: "registration_intent_digest",
+                reason: error.to_string(),
+            })
+    }
+    pub fn to_sdk_request(
+        &self,
+    ) -> Result<arkret_models_integration::PushUnregisterDeviceRequestBody, PushRegistrationError>
+    {
+        let intent = self.intent()?;
+        let event = self
+            .event
+            .clone()
+            .ok_or(PushRegistrationError::MissingField("event"))?;
+        let error = |reason: String| PushRegistrationError::InvalidField {
+            field: "event",
+            reason,
+        };
+        if self.account_id.is_none()
+            || event.actor_id.as_account_id() != self.account_id.as_ref()
+            || event.payload.get("device_id").and_then(|v| v.as_str())
+                != Some(self.device_id.as_str())
+        {
+            return Err(error("event differs from push account or device".into()));
+        }
+        let body = intent.with_event(event);
+        body.validate().map_err(|e| error(e.to_string()))?;
+        Ok(body)
     }
 }
 
@@ -308,6 +375,7 @@ mod tests {
         let register: PushRegisterDeviceResponseBody = serde_json::from_value(serde_json::json!({
             "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             "registration_id": "registration-test-00000001",
+            "accepted_event_id":arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[7;32]), "revision":1,
             "expires_at": "2026-05-02T00:00:00.000Z"
         }))
         .unwrap();
