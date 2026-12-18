@@ -329,7 +329,7 @@ pub(super) fn parse_retry_after(value: &str) -> Option<Duration> {
     let retry_at = httpdate::parse_http_date(value).ok()?;
     Some(
         retry_at
-            .duration_since(chrono::Utc::now().into())
+            .duration_since(std::time::SystemTime::now())
             .unwrap_or_default(),
     )
 }

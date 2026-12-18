@@ -170,9 +170,7 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
 }
 
 impl ChimePushRegisterDeviceRequest {
-    pub fn intent(
-        &self,
-    ) -> Result<arkret_push::PushRegisterDeviceIntent, PushRegistrationError> {
+    pub fn intent(&self) -> Result<arkret_push::PushRegisterDeviceIntent, PushRegistrationError> {
         Ok(arkret_push::PushRegisterDeviceIntent {
             request_id: arkret_wire::RequestId::new(
                 self.request_id
@@ -190,12 +188,12 @@ impl ChimePushRegisterDeviceRequest {
                 }
             })?,
             push_gateway_url: self.push_gateway.clone(),
-            push_key: arkret_push::PushKey::new(self.push_key.clone()).map_err(
-                |error| PushRegistrationError::InvalidField {
+            push_key: arkret_push::PushKey::new(self.push_key.clone()).map_err(|error| {
+                PushRegistrationError::InvalidField {
                     field: "push_key",
                     reason: error.to_string(),
-                },
-            )?,
+                }
+            })?,
             platform: self.platform.clone(),
             app_id: self.app_id.clone(),
             display_name: self.display_name.clone(),
@@ -212,8 +210,7 @@ impl ChimePushRegisterDeviceRequest {
     }
     pub fn to_sdk_request(
         &self,
-    ) -> Result<arkret_push::PushRegisterDeviceRequestBody, PushRegistrationError>
-    {
+    ) -> Result<arkret_push::PushRegisterDeviceRequestBody, PushRegistrationError> {
         let intent = self.intent()?;
         let event = self
             .event
@@ -297,9 +294,7 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
 }
 
 impl ChimePushUnregisterDeviceRequest {
-    pub fn intent(
-        &self,
-    ) -> Result<arkret_push::PushUnregisterDeviceIntent, PushRegistrationError> {
+    pub fn intent(&self) -> Result<arkret_push::PushUnregisterDeviceIntent, PushRegistrationError> {
         Ok(arkret_push::PushUnregisterDeviceIntent {
             registration_id: arkret_push::PushRegistrationId::new(
                 self.registration_id
@@ -322,8 +317,7 @@ impl ChimePushUnregisterDeviceRequest {
     }
     pub fn to_sdk_request(
         &self,
-    ) -> Result<arkret_push::PushUnregisterDeviceRequestBody, PushRegistrationError>
-    {
+    ) -> Result<arkret_push::PushUnregisterDeviceRequestBody, PushRegistrationError> {
         let intent = self.intent()?;
         let event = self
             .event
@@ -348,9 +342,7 @@ impl ChimePushUnregisterDeviceRequest {
 
 #[cfg(test)]
 mod tests {
-    use arkret_push::{
-        PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody,
-    };
+    use arkret_push::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 
     use super::*;
     use crate::push::errors::PushErrorKind;

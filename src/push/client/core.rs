@@ -130,9 +130,8 @@ impl ArkretPushClient {
             return Err(PushRegistrationError::MissingField("session_grant"));
         }
         let sdk_body = body.to_sdk_request()?;
-        let response: ArkretHttpResponse<
-            arkret_push::PushRegisterDeviceResponseBody,
-        > = self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
+        let response: ArkretHttpResponse<arkret_push::PushRegisterDeviceResponseBody> =
+            self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
 
         if response.body.accepted_event_id != sdk_body.event.event_id
             || Some(response.body.revision) != sdk_body.expected_response_revision().ok()

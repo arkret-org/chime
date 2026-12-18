@@ -33,7 +33,6 @@ unimplemented = "deny"
 arkret-canonical = { version = "0.3.0", path = "../arkret-rust-sdk/crates/canonical" }
 arkret-push = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push" }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire" }
-chrono = { version = "0.4", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 httpdate = "1"
 proptest = { version = "1", default-features = false }
@@ -65,7 +64,6 @@ arkret-push = { workspace = true }
 arkret-wire = { workspace = true }
 # `chrono` backs the DND schedule evaluation in `rules.rs`; the default
 # features are stripped to keep the wasm32 build slim.
-chrono = { workspace = true, default-features = false, features = ["serde", "clock", "wasmbind"] }
 futures-util = { workspace = true, optional = true }
 httpdate = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

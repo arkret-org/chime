@@ -587,10 +587,8 @@ fn parse_hhmm(value: &str) -> Option<u16> {
 }
 
 fn current_schedule_minute(timezone: &str) -> Option<u16> {
-    use chrono::Timelike;
-
     let timezone = arkret_canonical::timezone::IanaTimeZone::parse(timezone)?;
-    let now = timezone.local_datetime(chrono::Utc::now())?;
+    let now = timezone.local_datetime(arkret_canonical::Timestamp::now())?;
     Some((now.hour() as u16) * 60 + now.minute() as u16)
 }
 

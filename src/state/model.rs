@@ -80,10 +80,8 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
 ///     )
 ///     .unwrap(),
-///     registration_id: arkret_push::PushRegistrationId::new(
-///         "registration-test-00000001",
-///     )
-///     .unwrap(),
+///     registration_id: arkret_push::PushRegistrationId::new("registration-test-00000001")
+///         .unwrap(),
 ///     expires_at: None,
 /// };
 /// let state = build_registration_state(&binding, &request, &response, None);
@@ -146,10 +144,8 @@ mod tests {
                 "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             )
             .unwrap(),
-            registration_id: arkret_push::PushRegistrationId::new(
-                "registration-test-new-00001",
-            )
-            .unwrap(),
+            registration_id: arkret_push::PushRegistrationId::new("registration-test-new-00001")
+                .unwrap(),
             expires_at: Some("2026-04-29T00:00:00.000Z".parse().expect("valid timestamp")),
         };
 
