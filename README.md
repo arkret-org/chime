@@ -4,7 +4,7 @@
 
 > **Stability:** v1 development phase. The public API and persisted formats
 > may change aggressively without backward compatibility. Canonical outcome
-> and error wire types are consumed directly from `arkret-models-integration`
+> and error wire types are consumed directly from `arkret-models-applet`
 > and `arkret-wire`.
 
 Arkret push notification gateway types, preferences, and device registration helpers.
