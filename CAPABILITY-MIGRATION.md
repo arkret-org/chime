@@ -123,7 +123,7 @@ run from `D:\Works\arkret-org\chime`.
 
 `cargo test` above compiles `arkret-canonical`, `arkret-identifiers`,
 `arkret-wire`, `arkret-models-crypto`, `arkret-models-identity`,
-`arkret-models-discovery`, `arkret-models-integration`, `arkret-push-policy` and
+`arkret-models-discovery`, `arkret-models-integration`, `arkret-push` and
 `arkret-retry` from the sibling SDK checkout, so the green run is also a check
 that chime's SDK surface usage is current.
 

@@ -114,7 +114,7 @@ impl fmt::Debug for PushDeviceConfig<'_> {
 /// Internal builder/config for a `register-device` call.
 ///
 /// **This is NOT a wire body.** The canonical `register-device` request
-/// body is [`arkret_models_integration::PushRegisterDeviceRequestBody`] and is the only thing
+/// body is [`arkret_push::PushRegisterDeviceRequestBody`] and is the only thing
 /// ever serialized onto the wire. The registration intent ID travels in the body.
 /// `Serialize`/`Deserialize` derives exist only so hosts can persist a
 /// pending request body; the resulting JSON is private SDK state, **never**
@@ -172,8 +172,8 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
 impl ChimePushRegisterDeviceRequest {
     pub fn intent(
         &self,
-    ) -> Result<arkret_models_integration::PushRegisterDeviceIntent, PushRegistrationError> {
-        Ok(arkret_models_integration::PushRegisterDeviceIntent {
+    ) -> Result<arkret_push::PushRegisterDeviceIntent, PushRegistrationError> {
+        Ok(arkret_push::PushRegisterDeviceIntent {
             request_id: arkret_wire::RequestId::new(
                 self.request_id
                     .clone()
@@ -190,7 +190,7 @@ impl ChimePushRegisterDeviceRequest {
                 }
             })?,
             push_gateway_url: self.push_gateway.clone(),
-            push_key: arkret_models_integration::PushKey::new(self.push_key.clone()).map_err(
+            push_key: arkret_push::PushKey::new(self.push_key.clone()).map_err(
                 |error| PushRegistrationError::InvalidField {
                     field: "push_key",
                     reason: error.to_string(),
@@ -212,7 +212,7 @@ impl ChimePushRegisterDeviceRequest {
     }
     pub fn to_sdk_request(
         &self,
-    ) -> Result<arkret_models_integration::PushRegisterDeviceRequestBody, PushRegistrationError>
+    ) -> Result<arkret_push::PushRegisterDeviceRequestBody, PushRegistrationError>
     {
         let intent = self.intent()?;
         let event = self
@@ -240,7 +240,7 @@ impl ChimePushRegisterDeviceRequest {
 /// Internal builder/config for an `unregister-device` call.
 ///
 /// **This is NOT a wire body.** The canonical `unregister-device` request
-/// body is [`arkret_models_integration::PushUnregisterDeviceRequestBody`] and is the only
+/// body is [`arkret_push::PushUnregisterDeviceRequestBody`] and is the only
 /// thing serialized onto the wire — chime derives it from this builder via
 /// [`Self::to_sdk_request`], which transmits the installation ID and signed revocation.
 ///
@@ -299,9 +299,9 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
 impl ChimePushUnregisterDeviceRequest {
     pub fn intent(
         &self,
-    ) -> Result<arkret_models_integration::PushUnregisterDeviceIntent, PushRegistrationError> {
-        Ok(arkret_models_integration::PushUnregisterDeviceIntent {
-            registration_id: arkret_models_integration::PushRegistrationId::new(
+    ) -> Result<arkret_push::PushUnregisterDeviceIntent, PushRegistrationError> {
+        Ok(arkret_push::PushUnregisterDeviceIntent {
+            registration_id: arkret_push::PushRegistrationId::new(
                 self.registration_id
                     .clone()
                     .ok_or(PushRegistrationError::MissingField("registration_id"))?,
@@ -322,7 +322,7 @@ impl ChimePushUnregisterDeviceRequest {
     }
     pub fn to_sdk_request(
         &self,
-    ) -> Result<arkret_models_integration::PushUnregisterDeviceRequestBody, PushRegistrationError>
+    ) -> Result<arkret_push::PushUnregisterDeviceRequestBody, PushRegistrationError>
     {
         let intent = self.intent()?;
         let event = self
@@ -348,7 +348,7 @@ impl ChimePushUnregisterDeviceRequest {
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_integration::{
+    use arkret_push::{
         PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody,
     };
 

@@ -99,7 +99,7 @@ Two rules are enforced in code; do not weaken them.
    material must implement a custom `Debug` that uses
    `redact_push_key` (or an equivalent helper).
 2. Gateway-side blind-wakeup validation lives in the SDK
-   (`arkret_push_policy::blind_payload_sanitizer`), not in chime. Do not
+   (`arkret_push::blind_payload_sanitizer`), not in chime. Do not
    reintroduce server-side notify wire types or their validators here —
    chime is a client SDK.
 

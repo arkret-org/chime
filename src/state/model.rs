@@ -1,6 +1,6 @@
 //! Persistable push registration state types and helpers.
 
-use arkret_models_integration::PushRegisterDeviceResponseBody;
+use arkret_push::PushRegisterDeviceResponseBody;
 use arkret_wire::{AccountId, OpaqueLocalId};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ pub fn hash_push_key(push_key: &str) -> String {
 /// Build persistable registration state after a successful register response.
 ///
 /// ```rust
-/// use arkret_models_integration::PushRegisterDeviceResponseBody;
+/// use arkret_push::PushRegisterDeviceResponseBody;
 /// use chime::{
 ///     GatewayBinding, PushDeviceConfig, PushGatewayType, PushPreferences,
 ///     build_register_device_request, build_registration_state,
@@ -80,7 +80,7 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
 ///     )
 ///     .unwrap(),
-///     registration_id: arkret_models_integration::PushRegistrationId::new(
+///     registration_id: arkret_push::PushRegistrationId::new(
 ///         "registration-test-00000001",
 ///     )
 ///     .unwrap(),
@@ -146,7 +146,7 @@ mod tests {
                 "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             )
             .unwrap(),
-            registration_id: arkret_models_integration::PushRegistrationId::new(
+            registration_id: arkret_push::PushRegistrationId::new(
                 "registration-test-new-00001",
             )
             .unwrap(),

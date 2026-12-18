@@ -7,7 +7,7 @@ platform receivers and call into chime for validation and wire-shape handling.
 ## Required Host Wiring
 
 - Route every decoded `ak.edge.push.command.notify.v1` request through the
-  SDK's `arkret_push_policy::blind_payload_sanitizer` before showing UI.
+  SDK's `arkret_push::blind_payload_sanitizer` before showing UI.
   Gateway-side notify wire types are not part of chime.
 - Drain local push queues before invalidating the device session.
 - Clear keypackage caches and persisted push preferences after deactivation.

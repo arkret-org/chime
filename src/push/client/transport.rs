@@ -1,4 +1,4 @@
-use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
+use arkret_push::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 use arkret_wire::Problem;
 use futures_util::StreamExt;
 use serde::Serialize;

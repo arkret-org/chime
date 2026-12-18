@@ -1,10 +1,10 @@
 //! Client-side evaluation of actor-private push rules and DND schedules.
 
-use arkret_models_integration::{
+use arkret_push::{
     DndDocument, DndSettings, PushCondition, PushRule, PushRuleAction, PushRuleKind,
     PushRulesConfiguration,
 };
-use arkret_push_policy::push_rule_core::{
+use arkret_push::push_rule_core::{
     self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
 #[cfg(test)]

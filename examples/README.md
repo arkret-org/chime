@@ -31,7 +31,7 @@ cargo run --example desktop-tauri
   out of scope.
 - **Gateway-side payload validation.** Blind-wakeup validation of
   outbound `ak.edge.push.command.notify.v1` payloads is the SDK's
-  `arkret_push_policy::blind_payload_sanitizer` surface, not chime's.
+  `arkret_push::blind_payload_sanitizer` surface, not chime's.
 
 Refer to `docs/production-checklist.md` for the full host-wiring
 checklist these examples implicitly assume.

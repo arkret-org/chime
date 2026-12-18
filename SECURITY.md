@@ -74,7 +74,7 @@ it as a security report and use the private channels above.
 `chime` does not ship inbound `ak.edge.push.command.notify.v1` frame
 validators — inbound wire-shape, privacy, and replay checks are owned by
 the host application (gateway-side payload sanitization lives in the
-SDK's `arkret_push_policy::blind_payload_sanitizer`). The sections below
+SDK's `arkret_push::blind_payload_sanitizer`). The sections below
 capture the remaining host-side requirements.
 
 ### Signature verification is the host's responsibility
@@ -110,7 +110,7 @@ enforce a freshness window on that header:
 
 - **Recommended window: 5 minutes.**
 - Frames older than the window MUST be dropped before the blind-payload
-  sanitizer (`arkret_push_policy::blind_payload_sanitizer::sanitize_blind_payload`)
+  sanitizer (`arkret_push::blind_payload_sanitizer::sanitize_blind_payload`)
   runs. Old frames may carry signatures that
   were valid at signing time but reference keys that have since
   rotated; treating them as fresh defeats the rotation.

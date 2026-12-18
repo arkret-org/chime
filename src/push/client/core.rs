@@ -1,7 +1,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
+use arkret_push::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 
 use super::super::errors::PushRegistrationError;
 use super::super::urls::redact_url;
@@ -131,7 +131,7 @@ impl ArkretPushClient {
         }
         let sdk_body = body.to_sdk_request()?;
         let response: ArkretHttpResponse<
-            arkret_models_integration::PushRegisterDeviceResponseBody,
+            arkret_push::PushRegisterDeviceResponseBody,
         > = self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
 
         if response.body.accepted_event_id != sdk_body.event.event_id

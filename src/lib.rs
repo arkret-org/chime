@@ -39,7 +39,7 @@ mod push;
 mod rules;
 mod state;
 
-pub use arkret_models_integration::{
+pub use arkret_push::{
     DndDocument, DndPeriod, DndSchedule, DndSettings, PushCondition, PushRule,
     PushRulesConfiguration,
 };

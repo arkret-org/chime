@@ -31,8 +31,7 @@ unimplemented = "deny"
 
 [workspace.dependencies]
 arkret-canonical = { version = "0.3.0", path = "../arkret-rust-sdk/crates/canonical" }
-arkret-models-integration = { version = "0.3.0", path = "../arkret-rust-sdk/crates/models-integration" }
-arkret-push-policy = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push-policy" }
+arkret-push = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push" }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire" }
 chrono = { version = "0.4", default-features = false }
 chrono-tz = "0.10"
@@ -63,8 +62,7 @@ http = ["dep:futures-util", "dep:reqwest", "dep:zeroize"]
 
 [dependencies]
 arkret-canonical = { workspace = true }
-arkret-models-integration = { workspace = true }
-arkret-push-policy = { workspace = true }
+arkret-push = { workspace = true }
 arkret-wire = { workspace = true }
 # `chrono` backs the DND schedule evaluation in `rules.rs`; the default
 # features are stripped to keep the wasm32 build slim.

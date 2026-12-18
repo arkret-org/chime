@@ -69,7 +69,7 @@ and `PushGatewayType::Bugle` prefer `domestic_app_id` for Android.
 > this crate.** chime is a client SDK: it builds register/unregister
 > requests and evaluates client-side push rules. Gateway implementations
 > that need to validate outbound blind-wakeup payloads use the SDK's
-> `arkret_push_policy::blind_payload_sanitizer` directly.
+> `arkret_push::blind_payload_sanitizer` directly.
 
 ## Wakeup routing
 
@@ -266,7 +266,7 @@ into the signed-in account's Arkret Station.
   tracing fields, and you should mirror that in your own code.
 - **Privacy gate.** Gateway-side payload validation is not chime's
   surface. Validate every outbound wakeup through the SDK's
-  `arkret_push_policy::blind_payload_sanitizer` before it leaves the
+  `arkret_push::blind_payload_sanitizer` before it leaves the
   gateway; treating every notification as a blind wakeup is the safest
   default.
 
