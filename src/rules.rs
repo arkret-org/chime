@@ -1,18 +1,18 @@
 //! Client-side evaluation of actor-private push rules and DND schedules.
 
+use arkret_push::push_rule_core::{
+    self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
+};
 use arkret_push::{
     DndDocument, DndSettings, PushCondition, PushRule, PushRuleAction, PushRuleKind,
     PushRulesConfiguration,
-};
-use arkret_push::push_rule_core::{
-    self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
 #[cfg(test)]
 use arkret_wire::RealmId;
 use arkret_wire::{ScopeRef, StrandId};
 use serde_json::Value;
 
-pub const DND_TZDB_VERSION: &str = chrono_tz::IANA_TZDB_VERSION;
+pub const DND_TZDB_VERSION: &str = arkret_canonical::timezone::TZDB_VERSION;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotificationEvalContext {
@@ -162,13 +162,9 @@ pub fn parse_dnd_settings(value: &Value) -> Result<DndSettings, DndSettingsRejec
 
 fn validate_dnd_settings(settings: &DndSettings) -> Result<(), DndSettingsRejection> {
     let schedule = &settings.schedule;
-    let timezone = schedule
-        .timezone
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| dnd_rejection("schedule.timezone must be a canonical IANA timezone"))?;
-    if timezone.name() != schedule.timezone {
+    if arkret_canonical::timezone::IanaTimeZone::parse(&schedule.timezone).is_none() {
         return Err(dnd_rejection(
-            "schedule.timezone must use the canonical IANA spelling",
+            "schedule.timezone must be a canonical IANA timezone",
         ));
     }
     if schedule.tzdb_version != DND_TZDB_VERSION {
@@ -593,8 +589,8 @@ fn parse_hhmm(value: &str) -> Option<u16> {
 fn current_schedule_minute(timezone: &str) -> Option<u16> {
     use chrono::Timelike;
 
-    let timezone = timezone.parse::<chrono_tz::Tz>().ok()?;
-    let now = chrono::Utc::now().with_timezone(&timezone);
+    let timezone = arkret_canonical::timezone::IanaTimeZone::parse(timezone)?;
+    let now = timezone.local_datetime(chrono::Utc::now())?;
     Some((now.hour() as u16) * 60 + now.minute() as u16)
 }
 
