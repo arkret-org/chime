@@ -3,6 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use arkret_canonical::Timestamp;
 use arkret_wire::Problem;
 use thiserror::Error;
 
@@ -322,22 +323,53 @@ pub(super) fn classify_http_error(status: u16, error: Option<&Problem>) -> PushE
 }
 
 pub(super) fn parse_retry_after(value: &str) -> Option<Duration> {
+    parse_retry_after_with_clock(value, Timestamp::now)
+}
+
+fn parse_retry_after_with_clock(
+    value: &str,
+    now: impl FnOnce() -> Timestamp,
+) -> Option<Duration> {
     if let Ok(seconds) = value.trim().parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
 
     let retry_at = httpdate::parse_http_date(value).ok()?;
-    Some(
-        retry_at
-            .duration_since(std::time::SystemTime::now())
-            .unwrap_or_default(),
-    )
+    // Drive the clock through the SDK so browser builds do not call SystemTime::now.
+    let nanos = now().as_nanosecond();
+    let magnitude = nanos.unsigned_abs();
+    let offset = Duration::new(
+        u64::try_from(magnitude / 1_000_000_000).ok()?,
+        (magnitude % 1_000_000_000) as u32,
+    );
+    let now = if nanos < 0 {
+        std::time::UNIX_EPOCH.checked_sub(offset)?
+    } else {
+        std::time::UNIX_EPOCH.checked_add(offset)?
+    };
+    Some(retry_at.duration_since(now).unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn retry_after_date_uses_supplied_time_and_saturates_at_zero() {
+        const DATE: &str = "Thu, 01 Jan 1970 00:00:02 GMT";
+        let parse_at = |nanos| {
+            parse_retry_after_with_clock(DATE, || Timestamp::from_nanosecond(nanos).unwrap())
+        };
+        assert_eq!(parse_at(-500_000_000), Some(Duration::from_millis(2500)));
+        assert_eq!(parse_at(500_000_000), Some(Duration::from_millis(1500)));
+        assert_eq!(parse_at(2_000_000_000), Some(Duration::ZERO));
+        assert_eq!(parse_at(2_000_000_001), Some(Duration::ZERO));
+        assert_eq!(
+            parse_retry_after_with_clock(" 2 ", || panic!("delta needs no clock")),
+            Some(Duration::from_secs(2))
+        );
+    }
 
     #[test]
     fn classifies_error_codes() {
