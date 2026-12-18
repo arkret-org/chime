@@ -4,7 +4,7 @@ use arkret_push::PushRegisterDeviceResponseBody;
 use arkret_wire::{AccountId, OpaqueLocalId};
 use serde::{Deserialize, Serialize};
 
-use crate::{ChimePushRegisterDeviceRequest, GatewayBinding, redact_push_key};
+use crate::{ChimePushRegisterDeviceRequest, redact_push_key};
 
 /// Persistable local state for a successful push registration.
 ///
@@ -58,8 +58,7 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///     registration_id: None,
 ///     display_name: None,
 ///     visible_notification_opt_in: false,
-///     idempotency_key: None,
-///     request_id: None,
+///     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 /// };
 /// let binding = GatewayBinding::new(
 ///     PushGatewayType::Standard,
@@ -84,14 +83,13 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         .unwrap(),
 ///     expires_at: None,
 /// };
-/// let state = build_registration_state(&binding, &request, &response, None);
+/// let state = build_registration_state(&request, &response, None);
 /// assert_eq!(
 ///     state.registration_id.as_deref(),
 ///     Some("registration-test-00000001")
 /// );
 /// ```
 pub fn build_registration_state(
-    binding: &GatewayBinding,
     request: &ChimePushRegisterDeviceRequest,
     response: &PushRegisterDeviceResponseBody,
     registered_at: Option<&str>,
@@ -103,7 +101,7 @@ pub fn build_registration_state(
         device_id: request.device_id.clone(),
         platform: request.platform.clone(),
         app_id: request.app_id.clone(),
-        push_gateway: binding.push_gateway.clone(),
+        push_gateway: request.push_gateway.clone(),
         push_key_hash: hash_push_key(&request.push_key),
         push_key_preview: redact_push_key(&request.push_key),
         registered_at: registered_at.map(str::to_owned),
@@ -149,12 +147,9 @@ mod tests {
             expires_at: Some("2026-04-29T00:00:00.000Z".parse().expect("valid timestamp")),
         };
 
-        let state = build_registration_state(
-            &binding(),
-            &request,
-            &response,
-            Some("2026-04-29T00:00:00.000Z"),
-        );
+        let mut current = binding();
+        current.push_gateway = "https://other.example/".into();
+        let state = build_registration_state(&request, &response, Some("2026-04-29T00:00:00.000Z"));
 
         assert_eq!(
             state
@@ -163,6 +158,8 @@ mod tests {
                 .map(|account| account.principal_id.as_str()),
             Some("ak:did_core:web:alice.example")
         );
+        assert_ne!(state.push_gateway, current.push_gateway);
+        assert_eq!(state.push_gateway, request.push_gateway);
         assert_eq!(state.platform.as_deref(), Some("android"));
         assert_eq!(
             state.registration_id.as_deref(),

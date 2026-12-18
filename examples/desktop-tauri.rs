@@ -45,8 +45,7 @@ fn register_desktop_device() -> Result<(), Box<dyn std::error::Error>> {
         registration_id: None,
         display_name: Some("Alice -- Tauri Desktop"),
         visible_notification_opt_in: false,
-        idempotency_key: Some("register-tauri-desktop-v1"),
-        request_id: None,
+        request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
     };
 
     let binding = GatewayBinding::new(

@@ -36,7 +36,6 @@ pub struct NotificationEvalContext {
     pub is_direct_message: bool,
     pub member_count: Option<u32>,
     pub priority: Option<String>,
-    pub priority_override: bool,
     pub watch_level: Option<WatchLevel>,
     pub realm_watch_level: Option<WatchLevel>,
     pub now_minutes: Option<u16>,
@@ -363,14 +362,6 @@ fn apply_dnd(
     if !dnd.enabled || !dnd_active(dnd, ctx.now_minutes) {
         return decision;
     }
-    if ctx.priority_override
-        || ctx
-            .priority
-            .as_deref()
-            .is_some_and(|priority| matches!(priority, "critical" | "high" | "urgent"))
-    {
-        return decision;
-    }
     if decision
         .matched_rule_id
         .as_ref()
@@ -380,6 +371,8 @@ fn apply_dnd(
     }
     decision.should_notify = false;
     decision.sound = NotificationSound::None;
+    decision.highlight = false;
+    decision.actions = vec![PushRuleAction::DontNotify.as_str().to_owned()];
     decision.dnd_suppressed = true;
     decision.reason = "suppressed by dnd schedule".to_owned();
     decision
@@ -587,8 +580,12 @@ fn parse_hhmm(value: &str) -> Option<u16> {
 }
 
 fn current_schedule_minute(timezone: &str) -> Option<u16> {
+    schedule_minute_at(timezone, arkret_canonical::Timestamp::now())
+}
+
+fn schedule_minute_at(timezone: &str, instant: arkret_canonical::Timestamp) -> Option<u16> {
     let timezone = arkret_canonical::timezone::IanaTimeZone::parse(timezone)?;
-    let now = timezone.local_datetime(arkret_canonical::Timestamp::now())?;
+    let now = timezone.local_datetime(instant)?;
     Some((now.hour() as u16) * 60 + now.minute() as u16)
 }
 
@@ -776,6 +773,75 @@ mod tests {
                 "exceptions": ["override.priority"]
             }
         })
+    }
+
+    #[test]
+    fn only_the_first_matching_rule_can_bypass_dnd() {
+        let dnd = parse_dnd_settings(&dnd_document(serde_json::json!([
+            {"start":"08:00", "end":"09:00"}
+        ])))
+        .unwrap();
+        let mut rules = parse_push_rules(&serde_json::json!({"rules":[
+            {"rule_id":"override.other","kind":"override","enabled":true,
+             "evaluation_locus":"client","conditions":[{"kind":"mentions_actor"}],
+             "actions":["notify","highlight","sound_default"]},
+            {"rule_id":"override.priority","kind":"override","enabled":true,
+             "evaluation_locus":"client","conditions":[{"kind":"mentions_actor"}],
+             "actions":["notify"]}
+        ]}))
+        .unwrap();
+        for priority in [
+            None,
+            Some("critical"),
+            Some("high"),
+            Some("urgent"),
+            Some("HIGH"),
+        ] {
+            let ctx = NotificationEvalContext {
+                priority: priority.map(str::to_owned),
+                mentions_actor: Some(true),
+                now_minutes: Some(480),
+                ..Default::default()
+            };
+            for config in [None, Some(&rules)] {
+                let result = evaluate_notification(config, Some(&dnd), &ctx);
+                assert!(result.dnd_suppressed && !result.should_notify && !result.highlight);
+                assert_eq!(result.sound, NotificationSound::None);
+                assert_eq!(result.actions, ["dont_notify"]);
+            }
+        }
+        let mut ctx = NotificationEvalContext {
+            mentions_actor: Some(true),
+            now_minutes: Some(540),
+            ..Default::default()
+        };
+        assert!(evaluate_notification(Some(&rules), Some(&dnd), &ctx).highlight);
+        ctx.now_minutes = Some(480);
+        rules.rules[0].enabled = false;
+        assert!(evaluate_notification(Some(&rules), Some(&dnd), &ctx).should_notify);
+        rules.rules[1].actions = vec![PushRuleAction::DontNotify];
+        assert!(!evaluate_notification(Some(&rules), Some(&dnd), &ctx).should_notify);
+    }
+
+    #[test]
+    fn dnd_uses_the_v1_timezone_database_across_gaps_and_folds() {
+        assert_eq!(DND_TZDB_VERSION, "2025b");
+        let mut doc = dnd_document(serde_json::json!([
+            {"start":"01:15","end":"01:45"},
+            {"start":"02:00","end":"03:00"}
+        ]));
+        doc["dnd"]["schedule"]["timezone"] = "America/New_York".into();
+        let dnd = parse_dnd_settings(&doc).unwrap();
+        for (instant, minute, active) in [
+            ("2025-03-09T06:59:00Z", 119, false),
+            ("2025-03-09T07:00:00Z", 180, false),
+            ("2025-11-02T05:30:00Z", 90, true),
+            ("2025-11-02T06:30:00Z", 90, true),
+        ] {
+            let local = schedule_minute_at(&dnd.schedule.timezone, instant.parse().unwrap());
+            assert_eq!(local, Some(minute));
+            assert_eq!(dnd_active(&dnd, local), active);
+        }
     }
 
     #[test]

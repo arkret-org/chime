@@ -84,8 +84,6 @@ pub struct PushDeviceConfig<'a> {
     pub display_name: Option<&'a str>,
     /// Explicit permission for provider-visible notification metadata.
     pub visible_notification_opt_in: bool,
-    /// Legacy local correlation metadata. Never forwarded to the Station.
-    pub idempotency_key: Option<&'a str>,
     /// Required registration intent ID. Persist and reuse it in the request body.
     pub request_id: Option<&'a str>,
 }
@@ -105,7 +103,6 @@ impl fmt::Debug for PushDeviceConfig<'_> {
                 "visible_notification_opt_in",
                 &self.visible_notification_opt_in,
             )
-            .field("idempotency_key", &self.idempotency_key)
             .field("request_id", &self.request_id)
             .finish()
     }
@@ -144,8 +141,6 @@ pub struct ChimePushRegisterDeviceRequest {
     pub display_name: Option<String>,
     pub visible_notification_opt_in: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub idempotency_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
 }
 
@@ -163,7 +158,6 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
                 "visible_notification_opt_in",
                 &self.visible_notification_opt_in,
             )
-            .field("idempotency_key", &self.idempotency_key)
             .field("request_id", &self.request_id)
             .finish()
     }
@@ -267,10 +261,6 @@ pub struct ChimePushUnregisterDeviceRequest {
     pub push_key_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub idempotency_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<String>,
 }
 
 impl fmt::Debug for ChimePushUnregisterDeviceRequest {
@@ -287,8 +277,6 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
             .field("push_key_hash", &self.push_key_hash)
             .field("push_key_preview", &self.push_key_preview)
             .field("app_id", &self.app_id)
-            .field("idempotency_key", &self.idempotency_key)
-            .field("request_id", &self.request_id)
             .finish()
     }
 }

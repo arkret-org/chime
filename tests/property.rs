@@ -67,7 +67,6 @@ proptest! {
             registration_id: None,
             display_name: None,
             visible_notification_opt_in: false,
-            idempotency_key: None,
             request_id: None,
         };
 
@@ -106,7 +105,6 @@ proptest! {
             registration_id: Some(&registration_id),
             display_name: None,
             visible_notification_opt_in: false,
-            idempotency_key: None,
             request_id: None,
         };
 

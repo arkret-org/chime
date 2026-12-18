@@ -18,19 +18,16 @@ Arkret push notification gateway types, preferences, and device registration hel
 - **Realm:** security boundary — membership, capability, E2EE, and federation are governed at this level. Push permission and per-realm mute apply here.
 - **Space:** navigation container — board, list, section, or calendar bucket. Lives inside a Realm and inherits its security context.
 
-## Client-SDK shape changes
+## Registration retries and local notification rules
 
-Two client-SDK shape changes. See
-[`CHANGELOG.md`](CHANGELOG.md) `[Unreleased]` for the chime-facing
-wire-breaking list; the normative source remains `../arkret/spec/v1/`.
+Persist the registration intent and reuse its `request_id` when retrying the same
+operation. Unregister with the original `registration_id`. Success returns HTTP
+204 with no response body. Neither operation sends an idempotency header.
 
-- **`mention_redirect_target_route_tokens` recognition** — typed
-  push-payload structs expose the field; consumers decide whether the
-  active device route token is an authorised
-  redirect target.
-- **Floria-passthrough diagnostic reason code** —
-  `historical_only` is part of the typed reason-code surface and suppresses
-  user-visible notification.
+After decrypting a message, set `mentions_actor` from the verified content and
+evaluate the local rules. During quiet hours only an exact match between the
+winning rule ID and a configured exception permits display. A high priority
+alone does not bypass the schedule.
 
 ## Ephemeral kinds
 
@@ -141,7 +138,6 @@ let config = PushDeviceConfig {
     domestic_app_id: Some("app.example.android.cn"),
     registration_id: None,
     display_name: Some("Alice Phone"),
-    idempotency_key: None,
     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
     visible_notification_opt_in: false,
 };
@@ -177,7 +173,6 @@ assert_eq!(
 #     domestic_app_id: None,
 #     registration_id: None,
 #     display_name: None,
-#     idempotency_key: None,
 #     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 #     visible_notification_opt_in: false,
 # };

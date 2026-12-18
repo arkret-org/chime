@@ -37,8 +37,7 @@ use crate::{GatewayBinding, PushPreferences, hash_push_key};
 ///     registration_id: None,
 ///     display_name: Some("Alice Phone"),
 ///     visible_notification_opt_in: false,
-///     idempotency_key: Some("register-phone-v1"),
-///     request_id: None,
+///     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 /// };
 /// let binding = GatewayBinding::new(
 ///     PushGatewayType::Standard,
@@ -83,7 +82,6 @@ pub fn build_register_device_request(
         app_id: app_id.map(str::to_owned),
         display_name: config.display_name.map(str::to_owned),
         visible_notification_opt_in: config.visible_notification_opt_in,
-        idempotency_key: config.idempotency_key.map(str::to_owned),
         request_id: config.request_id.map(str::to_owned),
         ..Default::default()
     })
@@ -111,7 +109,6 @@ pub fn build_register_device_request(
 ///     registration_id: Some("pushreg-01JS0KE000000000000000000"),
 ///     display_name: None,
 ///     visible_notification_opt_in: false,
-///     idempotency_key: Some("unregister-phone-v1"),
 ///     request_id: None,
 /// };
 /// let binding = GatewayBinding::new(
@@ -156,8 +153,6 @@ pub fn build_unregister_device_request(
         push_key_hash: push_key.map(hash_push_key),
         push_key_preview: push_key.map(redact_push_key),
         app_id: app_id.map(str::to_owned),
-        idempotency_key: config.idempotency_key.map(str::to_owned),
-        request_id: config.request_id.map(str::to_owned),
         ..Default::default()
     })
 }
@@ -191,7 +186,6 @@ mod tests {
             registration_id: Some("pushreg-01JS0KE000000000000000000"),
             display_name: Some("Alice Phone"),
             visible_notification_opt_in: false,
-            idempotency_key: Some("idem-1"),
             request_id: Some("ak:request:01904100-0000-7000-8000-000000000050"),
         }
     }
@@ -231,7 +225,6 @@ mod tests {
         assert_eq!(request.platform.as_deref(), Some("android"));
         assert_eq!(request.app_id.as_deref(), Some("app.example.android.cn"));
         assert_eq!(request.display_name.as_deref(), Some("Alice Phone"));
-        assert_eq!(request.idempotency_key.as_deref(), Some("idem-1"));
         assert_eq!(
             request.request_id.as_deref(),
             Some("ak:request:01904100-0000-7000-8000-000000000050")
@@ -277,11 +270,9 @@ mod tests {
             Some("fcm:<redacted,len=17>")
         );
         assert_eq!(request.app_id.as_deref(), Some("app.example.android"));
-        assert_eq!(request.idempotency_key.as_deref(), Some("idem-1"));
-        assert_eq!(
-            request.request_id.as_deref(),
-            Some("ak:request:01904100-0000-7000-8000-000000000050")
-        );
+        let draft = serde_json::to_value(&request).unwrap();
+        assert!(draft.get("request_id").is_none());
+        assert!(draft.get("idempotency_key").is_none());
     }
 
     #[test]
