@@ -142,6 +142,7 @@ pub enum PushRegistrationError {
         error: Option<Box<Problem>>,
         body: String,
         retry_after: Option<String>,
+        retry_hint: arkret_wire::problem_details::RetryHint,
         request_id: Option<String>,
     },
     #[error(
@@ -204,6 +205,7 @@ impl fmt::Debug for PushRegistrationError {
                 body,
                 retry_after,
                 request_id,
+                ..
             } => {
                 let redacted_error = error.as_deref().map(RedactedProblem);
                 f.debug_struct("HttpStatus")
@@ -281,9 +283,18 @@ impl PushRegistrationError {
         }
     }
 
+    pub fn retry_hint(&self) -> arkret_wire::problem_details::RetryHint {
+        use arkret_wire::problem_details::RetryHint;
+        match self {
+            Self::HttpStatus { retry_hint, .. } => *retry_hint,
+            _ => self.retry_after().map_or(RetryHint::Absent, |value| {
+                RetryHint::from_http(503, [value.as_bytes()], None, Timestamp::now())
+            }),
+        }
+    }
+
     pub fn retry_after_duration(&self) -> Option<Duration> {
-        let value = self.retry_after()?;
-        parse_retry_after(value)
+        self.retry_hint().delay_ms().map(Duration::from_millis)
     }
 
     pub fn request_id(&self) -> Option<&str> {
@@ -322,32 +333,15 @@ pub(super) fn classify_http_error(status: u16, error: Option<&Problem>) -> PushE
     }
 }
 
-pub(super) fn parse_retry_after(value: &str) -> Option<Duration> {
-    parse_retry_after_with_clock(value, Timestamp::now)
-}
-
-fn parse_retry_after_with_clock(
-    value: &str,
-    now: impl FnOnce() -> Timestamp,
-) -> Option<Duration> {
-    if let Ok(seconds) = value.trim().parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-
-    let retry_at = httpdate::parse_http_date(value).ok()?;
-    // Drive the clock through the SDK so browser builds do not call SystemTime::now.
-    let nanos = now().as_nanosecond();
-    let magnitude = nanos.unsigned_abs();
-    let offset = Duration::new(
-        u64::try_from(magnitude / 1_000_000_000).ok()?,
-        (magnitude % 1_000_000_000) as u32,
-    );
-    let now = if nanos < 0 {
-        std::time::UNIX_EPOCH.checked_sub(offset)?
+#[cfg(test)]
+fn parse_retry_after_with_clock(value: &str, now: impl FnOnce() -> Timestamp) -> Option<Duration> {
+    let instant = if value.trim().bytes().all(|b| b.is_ascii_digit()) {
+        Timestamp::from_second(0).ok()?
     } else {
-        std::time::UNIX_EPOCH.checked_add(offset)?
+        now()
     };
-    Some(retry_at.duration_since(now).unwrap_or_default())
+    arkret_wire::problem_details::RetryHint::parse_delay(value.as_bytes(), instant)
+        .map(Duration::from_millis)
 }
 
 #[cfg(test)]

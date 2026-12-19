@@ -151,11 +151,24 @@ impl ArkretPushClient {
         let body = read_response_body(response).await?;
 
         if !status.is_success() {
-            let error = serde_json::from_str::<Problem>(&body).ok().map(Box::new);
+            let error = serde_json::from_str::<Problem>(&body)
+                .ok()
+                .filter(|p| p.status == status.as_u16() && p.error_code().is_some())
+                .map(Box::new);
+            let retry_hint = arkret_wire::problem_details::RetryHint::from_http(
+                status.as_u16(),
+                headers
+                    .get_all(RETRY_AFTER_HEADER)
+                    .iter()
+                    .map(|h| h.as_bytes()),
+                error.as_deref(),
+                arkret_canonical::Timestamp::now(),
+            );
             let kind = classify_http_error(status.as_u16(), error.as_deref());
             return Err(PushRegistrationError::HttpStatus {
                 status: status.as_u16(),
                 kind,
+                retry_hint,
                 error,
                 body,
                 retry_after,

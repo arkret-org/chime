@@ -337,8 +337,9 @@ async fn classifies_json_error_responses() {
     ];
 
     for (status, code, expected) in cases {
+        let status_number = &status[..3];
         let body = format!(
-            r#"{{"type":"https://arkret.org/problems/{code}","title":"Test problem","status":400,"detail":"x","instance":"ak:request:01904100-0000-7000-8000-000000000024"}}"#
+            r#"{{"type":"https://arkret.org/problems/{code}","title":"Test problem","status":{status_number},"detail":"x","instance":"ak:request:01904100-0000-7000-8000-000000000024"}}"#
         );
         let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
             status,
@@ -647,6 +648,31 @@ async fn register_reports_transient_errors_without_retrying() {
             Some(std::time::Duration::from_secs(2))
         );
         assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn transient_hint_preserves_body_floor_zero_and_terminal_errors() {
+    use arkret_wire::problem_details::RetryHint::{FloorMs, MalformedOrOverflow};
+    for (values, expected) in [
+        (vec![], FloorMs(4500)),
+        (vec!["0"], FloorMs(0)),
+        (vec!["1", "2"], MalformedOrOverflow),
+        (vec!["+2"], MalformedOrOverflow),
+    ] {
+        let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
+            status: "503 Service Unavailable",
+            headers: values
+                .into_iter()
+                .map(|v| (RETRY_AFTER_HEADER, v))
+                .collect(),
+            body: r#"{"type":"https://arkret.org/problems/temporarily_unavailable","title":"Unavailable","status":503,"detail":"down","retry_after_ms":4500}"#,
+        }]);
+        let error = client(base_url)
+            .register_device_with_request(&register_request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.retry_hint(), expected);
     }
 }
 

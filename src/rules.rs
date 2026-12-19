@@ -136,32 +136,27 @@ impl PushRulesRejection {
 
 /// Parse an actor-private `ak.push_rules` document.
 ///
-/// The explicit server locus check is performed on the raw document rather than by
-/// inspecting the SDK deserializer's error text, so the classification does not
-/// depend on an error message staying stable.
+/// Classify server execution only after verifying all other document invariants.
 pub fn parse_push_rules(value: &Value) -> Result<PushRulesConfiguration, PushRulesRejection> {
-    if let Some(rules) = value.get("rules").and_then(Value::as_array) {
+    let mut candidate = value.clone();
+    let mut server = false;
+    if let Some(rules) = candidate.get_mut("rules").and_then(Value::as_array_mut) {
         for rule in rules {
-            let locus = rule.get("evaluation_locus").and_then(Value::as_str);
-            if let Some(locus) = locus
-                && locus == "server"
-            {
-                let rule_id = rule
-                    .get("rule_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("<unnamed>");
-                return Err(PushRulesRejection::UnsupportedFeature {
-                    reason: format!(
-                        "rule {rule_id} requests evaluation_locus={locus}; \
-                         v1 push rules are client-evaluated only"
-                    ),
-                });
+            if rule.get("evaluation_locus").and_then(Value::as_str) == Some("server") {
+                server = true;
+                rule["evaluation_locus"] = Value::String("client".into());
             }
         }
     }
-    serde_json::from_value(value.clone()).map_err(|error| PushRulesRejection::Malformed {
-        reason: error.to_string(),
-    })
+    let config = serde_json::from_value(candidate).map_err(|_| PushRulesRejection::Malformed {
+        reason: "invalid push rule document".into(),
+    })?;
+    if server {
+        return Err(PushRulesRejection::UnsupportedFeature {
+            reason: "v1 push rules require client evaluation".into(),
+        });
+    }
+    Ok(config)
 }
 
 /// Validate the entire document against the authorized disclosure grid before
@@ -532,16 +527,21 @@ fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -
         PushCondition::FieldMatch { field, pattern } => {
             bool_result(context_field(ctx, field).is_some_and(|value| glob_match(pattern, value)))
         }
-        PushCondition::ContainsKeyword { pattern } => {
+        PushCondition::ContainsKeyword { keywords } => {
+            if !matches!(
+                ctx.event_kind.as_str(),
+                "ak.message.create" | "ak.message.revise"
+            ) {
+                return ConditionResult::NoMatch;
+            }
             if ctx.is_e2ee && !ctx.local_decrypted {
                 return ConditionResult::UnresolvedClient;
             }
-            bool_result(ctx.body.as_deref().is_some_and(|body| {
-                let body = body.to_lowercase();
-                pattern
-                    .split('|')
-                    .any(|keyword| !keyword.is_empty() && body.contains(&keyword.to_lowercase()))
-            }))
+            bool_result(
+                ctx.body
+                    .as_deref()
+                    .is_some_and(|body| arkret_push::contains_keyword(body, keywords)),
+            )
         }
         PushCondition::MentionsActor {} => match ctx.mentions_actor {
             Some(value) => bool_result(value),
@@ -775,13 +775,14 @@ mod tests {
     fn explicit_rules_take_precedence_over_non_muted_defaults() {
         let rules = parse_push_rules(&serde_json::json!({"rules":[
             {"rule_id":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
-             "conditions":[{"kind":"contains_keyword","pattern":"urgent|紧急|P0"}],"actions":["notify"]}
+             "conditions":[{"kind":"contains_keyword","keywords":["urgent","紧急","P0"]}],"actions":["notify"]}
         ]})).unwrap();
         let mut ctx = NotificationEvalContext {
             watch_level: Some(WatchLevel::MentionsOnly),
             is_e2ee: true,
             local_decrypted: true,
             body: Some("P0 incident".into()),
+            event_kind: "ak.message.create".into(),
             ..Default::default()
         };
         assert!(evaluate_notification(Some(&rules), None, &ctx).should_notify);
@@ -791,6 +792,31 @@ mod tests {
         let empty = parse_push_rules(&serde_json::json!({"rules":[]})).unwrap();
         assert!(!evaluate_notification(Some(&empty), None, &ctx).should_notify);
         assert!(evaluate_notification(None, None, &ctx).should_notify);
+    }
+
+    #[test]
+    fn malformed_precedes_server_and_equal_tiers_keep_first_match() {
+        let mut doc = serde_json::json!({"rules":[
+            {"rule_id":"first","kind":"content","enabled":true,"evaluation_locus":"client",
+             "conditions":[{"kind":"contains_keyword","keywords":["Straße"]}],"actions":["dont_notify"]},
+            {"rule_id":"second","kind":"content","enabled":true,"evaluation_locus":"client",
+             "conditions":[],"actions":["notify"]}
+        ]});
+        let context = NotificationEvalContext {
+            event_kind: "ak.message.revise".into(),
+            body: Some("STRASSE".into()),
+            ..Default::default()
+        };
+        let rules = parse_push_rules(&doc).unwrap();
+        let decision = evaluate_notification(Some(&rules), None, &context);
+        assert_eq!(decision.matched_rule_id.as_deref(), Some("first"));
+        assert!(!decision.should_notify);
+        doc["rules"][0]["evaluation_locus"] = serde_json::json!("server");
+        doc["rules"][1]["kind"] = serde_json::json!("override");
+        assert_eq!(
+            parse_push_rules(&doc).unwrap_err().wire_code(),
+            "schema_violation"
+        );
     }
 
     #[test]

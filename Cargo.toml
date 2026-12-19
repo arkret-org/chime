@@ -34,7 +34,6 @@ arkret-canonical = { version = "0.3.0", path = "../arkret-rust-sdk/crates/canoni
 arkret-push = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push" }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire" }
 futures-util = { version = "0.3", default-features = false }
-httpdate = "1"
 proptest = { version = "1", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 serde = "1.0"
@@ -63,7 +62,6 @@ arkret-canonical = { workspace = true, features = ["timezone"] }
 arkret-push = { workspace = true }
 arkret-wire = { workspace = true }
 futures-util = { workspace = true, optional = true }
-httpdate = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
