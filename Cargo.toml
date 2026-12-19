@@ -56,7 +56,7 @@ default = []
 ## `ArkretPushClient` zero their heap allocation on drop. The
 ## dependency is feature-gated because the bearer-token surface only
 ## exists when the `http` client is compiled.
-http = ["dep:futures-util", "dep:reqwest", "dep:zeroize"]
+http = ["dep:futures-util", "dep:reqwest", "dep:tracing", "dep:zeroize"]
 
 [dependencies]
 arkret-canonical = { workspace = true, features = ["timezone"] }
@@ -67,7 +67,7 @@ httpdate = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tracing = { workspace = true }
+tracing = { workspace = true, optional = true }
 url = { workspace = true }
 zeroize = { workspace = true, features = ["derive"], optional = true }
 

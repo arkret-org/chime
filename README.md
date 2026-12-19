@@ -60,7 +60,7 @@ and `PushGatewayType::Bugle` prefer `domestic_app_id` for Android.
 | Feature | Description |
 | --- | --- |
 | _(default)_ | Core types, JSON serialization helpers, and Arkret register/unregister request builders. No network dependencies. |
-| `http` | Adds `ArkretPushClient`, a small `reqwest` helper for calling the signed-in account's Station at `POST /_arkret/edge/push/register-device` and `POST /_arkret/edge/push/unregister-device`. |
+| `http` | Adds `ArkretPushClient`, a small `reqwest` helper for calling the signed-in account's Station at `POST /_arkret/edge/push/device-registrations/register` and `POST /_arkret/edge/push/device-registrations/unregister`. |
 
 > **Server-side `ak.edge.push.command.notify.v1` wire types are not part of
 > this crate.** chime is a client SDK: it builds register/unregister
@@ -214,9 +214,9 @@ Production notes:
 
 ### Local registration state
 
-`PushRegistrationState` stores non-secret local state: principal ID, device id, platform/app id, gateway, token hash/preview, registration id, expiry, and last success timestamp. Build it from a successful register response with `build_registration_state()`.
+`PushRegistrationState` stores non-secret local state: account ID, device id, platform/app id, gateway, token hash/preview, registration id, expiry, and last success timestamp. Build it from a successful register response with `build_registration_state()`.
 
-Persistence is host-owned: store the state through an OS keychain, encrypted app storage, or another locally protected store. The state includes `schema_version` so applications can migrate persisted records without exposing raw platform tokens.
+Persistence is host-owned: store the state through an OS keychain, encrypted app storage, or another locally protected store. The state tracks a local `revision` and does not contain raw platform tokens.
 
 ## Configuration & Operations
 
@@ -270,7 +270,7 @@ into the signed-in account's Arkret Station.
 `chime` emits `tracing` events with the target prefix `chime`:
 
 ```text
-INFO  chime::push::client  Arkret push device registered (prebuilt body)  platform=android operation_id=ak.edge.push.command.register_device.v1 request_id=ak:request:01904100-0000-7000-8000-000000000001
+INFO  chime::push::client  Arkret push device registered (prebuilt body)  platform=android operation_id=ak.edge.push.device_registration.command.register.v1 request_id=ak:request:01904100-0000-7000-8000-000000000001
 ```
 
 Subscribe with any `tracing-subscriber` layer; Sentry / OpenTelemetry
@@ -292,8 +292,8 @@ The crate maps to the Arkret v1 push HTTP binding:
 
 | Operation ID | HTTP Binding | Request builder |
 | --- | --- | --- |
-| `ak.edge.push.command.register_device.v1` | `POST /_arkret/edge/push/register-device` | `build_register_device_request()` |
-| `ak.edge.push.command.unregister_device.v1` | `POST /_arkret/edge/push/unregister-device` | `build_unregister_device_request()` |
+| `ak.edge.push.device_registration.command.register.v1` | `POST /_arkret/edge/push/device-registrations/register` | `build_register_device_request()` |
+| `ak.edge.push.device_registration.command.unregister.v1` | `POST /_arkret/edge/push/device-registrations/unregister` | `build_unregister_device_request()` |
 | `ak.edge.push.command.notify.v1` | `POST /_arkret/edge/push/notify` | Gateway/server-side operation, not a client registration call. |
 
 Register/unregister builders keep the complete optional `AccountId {principal_id, station_id}` as local ownership metadata. It is never added to Station request bodies or headers. The registration body includes `request_id`. The response includes `push_target_id`, `registration_id` and optionally `expires_at`. The unregister body carries only `registration_id`.

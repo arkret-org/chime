@@ -80,7 +80,7 @@ fn config<'a>() -> PushDeviceConfig<'a> {
         platform: Some("android"),
         app_id: Some("app.example.android"),
         domestic_app_id: None,
-        registration_id: Some("pushreg-01JS0KE000000000000000000"),
+        registration_id: Some("registration-test-00000001"),
         display_name: Some("Alice Phone"),
         visible_notification_opt_in: false,
         request_id: Some("ak:request:01904100-0000-7000-8000-000000000020"),
