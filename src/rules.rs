@@ -38,7 +38,8 @@ pub struct NotificationEvalContext {
     pub priority: Option<String>,
     pub watch_level: Option<WatchLevel>,
     pub realm_watch_level: Option<WatchLevel>,
-    pub now_minutes: Option<u16>,
+    /// Evaluation instant. Local time is always resolved using the schedule timezone.
+    pub now: Option<arkret_canonical::Timestamp>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,7 +162,21 @@ pub fn parse_dnd_settings(value: &Value) -> Result<DndSettings, DndSettingsRejec
 
 fn validate_dnd_settings(settings: &DndSettings) -> Result<(), DndSettingsRejection> {
     let schedule = &settings.schedule;
-    if arkret_canonical::timezone::IanaTimeZone::parse(&schedule.timezone).is_none() {
+    let valid_zone_shape = schedule.timezone.len() <= 64
+        && schedule
+            .timezone
+            .split_once('/')
+            .is_some_and(|(area, location)| {
+                [area, location].into_iter().all(|part| {
+                    part.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._+/-".contains(&b))
+                })
+            });
+    if !valid_zone_shape
+        || arkret_canonical::timezone::IanaTimeZone::parse(&schedule.timezone).is_none()
+    {
         return Err(dnd_rejection(
             "schedule.timezone must be a canonical IANA timezone",
         ));
@@ -223,9 +238,12 @@ fn validate_dnd_settings(settings: &DndSettings) -> Result<(), DndSettingsReject
         }
     }
 
+    if settings.exceptions.len() > 64 {
+        return Err(dnd_rejection("exceptions must contain at most 64 entries"));
+    }
     let mut previous_exception: Option<&str> = None;
     for exception in &settings.exceptions {
-        if exception.is_empty() || exception.len() > 128 {
+        if exception.is_empty() || exception.chars().count() > 128 {
             return Err(dnd_rejection(
                 "exceptions entries must contain 1 to 128 characters",
             ));
@@ -359,7 +377,15 @@ fn apply_dnd(
     let Some(dnd) = dnd else {
         return decision;
     };
-    if !dnd.enabled || !dnd_active(dnd, ctx.now_minutes) {
+    if !dnd.enabled
+        || !dnd_active(
+            dnd,
+            schedule_minute_at(
+                &dnd.schedule.timezone,
+                ctx.now.unwrap_or_else(arkret_canonical::Timestamp::now),
+            ),
+        )
+    {
         return decision;
     }
     if decision
@@ -544,12 +570,11 @@ fn glob_match(pattern: &str, value: &str) -> bool {
     true
 }
 
-fn dnd_active(dnd: &DndSettings, minute_override: Option<u16>) -> bool {
+fn dnd_active(dnd: &DndSettings, local_minute: Option<u16>) -> bool {
     if dnd.schedule.all_day {
         return true;
     }
-    let Some(minute) = minute_override.or_else(|| current_schedule_minute(&dnd.schedule.timezone))
-    else {
+    let Some(minute) = local_minute else {
         return false;
     };
     dnd.schedule.periods.iter().any(|period| {
@@ -577,10 +602,6 @@ fn parse_hhmm(value: &str) -> Option<u16> {
     let (hour, minute) = value.split_once(':')?;
     let (hour, minute) = (hour.parse::<u16>().ok()?, minute.parse::<u16>().ok()?);
     (hour < 24 && minute < 60).then_some(hour * 60 + minute)
-}
-
-fn current_schedule_minute(timezone: &str) -> Option<u16> {
-    schedule_minute_at(timezone, arkret_canonical::Timestamp::now())
 }
 
 fn schedule_minute_at(timezone: &str, instant: arkret_canonical::Timestamp) -> Option<u16> {
@@ -800,7 +821,7 @@ mod tests {
             let ctx = NotificationEvalContext {
                 priority: priority.map(str::to_owned),
                 mentions_actor: Some(true),
-                now_minutes: Some(480),
+                now: Some("2026-01-01T00:00:00Z".parse().unwrap()),
                 ..Default::default()
             };
             for config in [None, Some(&rules)] {
@@ -812,11 +833,11 @@ mod tests {
         }
         let mut ctx = NotificationEvalContext {
             mentions_actor: Some(true),
-            now_minutes: Some(540),
+            now: Some("2026-01-01T01:00:00Z".parse().unwrap()),
             ..Default::default()
         };
         assert!(evaluate_notification(Some(&rules), Some(&dnd), &ctx).highlight);
-        ctx.now_minutes = Some(480);
+        ctx.now = Some("2026-01-01T00:00:00Z".parse().unwrap());
         rules.rules[0].enabled = false;
         assert!(evaluate_notification(Some(&rules), Some(&dnd), &ctx).should_notify);
         rules.rules[1].actions = vec![PushRuleAction::DontNotify];
@@ -856,6 +877,19 @@ mod tests {
         assert!(dnd_active(&dnd, Some(23 * 60 + 59)));
         assert!(dnd_active(&dnd, Some(0)));
         assert!(dnd_active(&dnd, Some(7 * 60 + 59)));
+    }
+
+    #[test]
+    fn dnd_exception_limit_matches_the_document_schema() {
+        let mut doc = dnd_document(serde_json::json!([]));
+        let rules: Vec<_> = (0..64).map(|n| format!("rule-{n:02}")).collect();
+        doc["dnd"]["exceptions"] = serde_json::json!(rules);
+        assert!(parse_dnd_settings(&doc).is_ok());
+        doc["dnd"]["exceptions"]
+            .as_array_mut()
+            .unwrap()
+            .push("rule-64".into());
+        assert!(parse_dnd_settings(&doc).is_err());
     }
 
     #[test]
