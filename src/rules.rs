@@ -4,15 +4,25 @@ use arkret_push::push_rule_core::{
     self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
 use arkret_push::{
-    DndDocument, DndSettings, PushCondition, PushRule, PushRuleAction, PushRuleKind,
-    PushRulesConfiguration,
+    DndDocument, DndSettings, PushCondition, PushRule, PushRuleAction, PushRulesConfiguration,
 };
 #[cfg(test)]
 use arkret_wire::RealmId;
-use arkret_wire::{ScopeRef, StrandId};
+use arkret_wire::{ActorId, ScopeRef, StrandId};
 use serde_json::Value;
 
 pub const DND_TZDB_VERSION: &str = arkret_canonical::timezone::TZDB_VERSION;
+
+/// Only information already disclosed by the authorized roster projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisclosedMemberCount {
+    Exact(u64),
+    /// Inclusive bounds. An absent upper bound denotes an open-ended bucket.
+    Bucket {
+        lower: u64,
+        upper: Option<u64>,
+    },
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotificationEvalContext {
@@ -24,7 +34,7 @@ pub struct NotificationEvalContext {
     pub is_sidecar: bool,
     pub strand_id: Option<StrandId>,
     pub strand_track: Option<String>,
-    pub sender: Option<String>,
+    pub sender_actor_id: Option<ActorId>,
     pub body: Option<String>,
     pub is_e2ee: bool,
     pub local_decrypted: bool,
@@ -33,8 +43,8 @@ pub struct NotificationEvalContext {
     pub schedule_target: bool,
     pub reply_to_self: bool,
     pub participating_thread_update: bool,
-    pub is_direct_message: bool,
-    pub member_count: Option<u32>,
+    pub is_direct_message: Option<bool>,
+    pub member_count: Option<DisclosedMemberCount>,
     pub priority: Option<String>,
     pub watch_level: Option<WatchLevel>,
     pub realm_watch_level: Option<WatchLevel>,
@@ -97,6 +107,8 @@ pub enum PushRulesRejection {
     UnsupportedFeature { reason: String },
     /// The document does not parse as an `ak.push_rules` config.
     Malformed { reason: String },
+    /// A count predicate cuts across a disclosed roster bucket.
+    ParamInvalid { reason: String },
 }
 
 /// Why a stored `ak.dnd_schedule` document was rejected.
@@ -117,6 +129,7 @@ impl PushRulesRejection {
         match self {
             Self::UnsupportedFeature { .. } => "unsupported_feature",
             Self::Malformed { .. } => "schema_violation",
+            Self::ParamInvalid { .. } => "param_invalid",
         }
     }
 }
@@ -149,6 +162,32 @@ pub fn parse_push_rules(value: &Value) -> Result<PushRulesConfiguration, PushRul
     serde_json::from_value(value.clone()).map_err(|error| PushRulesRejection::Malformed {
         reason: error.to_string(),
     })
+}
+
+/// Validate the entire document against the authorized disclosure grid before
+/// storing or replacing rules for a bucketed roster.
+pub fn parse_push_rules_for_buckets(
+    value: &Value,
+    buckets: &[(u64, Option<u64>)],
+) -> Result<PushRulesConfiguration, PushRulesRejection> {
+    let config = parse_push_rules(value)?;
+    config
+        .validate_for_buckets(buckets)
+        .map_err(|_| PushRulesRejection::ParamInvalid {
+            reason: "member_count must align with the disclosed bucket boundaries".into(),
+        })?;
+    Ok(config)
+}
+
+/// Replace the holder's last valid schedule only after validating the full
+/// decrypted document. The caller keeps the previous value on decryption failure.
+pub fn apply_dnd_update(
+    current: &mut Option<DndSettings>,
+    value: &Value,
+) -> Result<(), DndSettingsRejection> {
+    let next = parse_dnd_settings(value)?;
+    *current = Some(next);
+    Ok(())
 }
 
 pub fn parse_dnd_settings(value: &Value) -> Result<DndSettings, DndSettingsRejection> {
@@ -279,13 +318,17 @@ pub fn evaluate_notification(
     dnd: Option<&DndSettings>,
     ctx: &NotificationEvalContext,
 ) -> NotificationDecision {
-    if let Some(decision) = evaluate_watch_gate(ctx) {
+    // Only a mute vetoes an explicit client rule. All other watch levels
+    // supply context for watch_state and the built-in policy.
+    if effective_watch_level(ctx) == Some(WatchLevel::Muted) {
+        let mut decision = NotificationDecision::dont_notify("watch muted");
+        decision.watch_suppressed = true;
+        decision.muted_short_circuit = true;
         return decision;
     }
-
     let decision = match rules {
-        Some(config) if !config.rules.is_empty() => evaluate_rule_chain(config, ctx),
-        _ => default_decision(ctx),
+        Some(config) => evaluate_rule_chain(config, ctx),
+        None => evaluate_default_watch(ctx).unwrap_or_else(|| default_decision(ctx)),
     };
     apply_dnd(decision, dnd, ctx)
 }
@@ -294,31 +337,25 @@ fn evaluate_rule_chain(
     config: &PushRulesConfiguration,
     ctx: &NotificationEvalContext,
 ) -> NotificationDecision {
-    for kind in PushRuleKind::EVALUATION_ORDER {
-        for rule in config
-            .rules
-            .iter()
-            .filter(|rule| rule.enabled && rule.kind == kind)
-        {
-            match rule_matches(rule, ctx) {
-                RuleMatch::Matched => {
-                    return decision_from_actions(
-                        rule.actions.clone(),
-                        Some(rule.rule_id.clone()),
-                        "matched push rule",
-                    );
-                }
-                RuleMatch::UnresolvedClient => {
-                    let mut decision = NotificationDecision::dont_notify(
-                        "client-side rule unresolved in E2EE context",
-                    );
-                    decision.matched_rule_id = Some(rule.rule_id.clone());
-                    decision.unresolved_client_evaluation = true;
-                    decision.blind_wakeup_required = true;
-                    return decision;
-                }
-                RuleMatch::NoMatch => {}
+    for rule in config.rules.iter().filter(|rule| rule.enabled) {
+        match rule_matches(rule, ctx) {
+            RuleMatch::Matched => {
+                return decision_from_actions(
+                    rule.actions.clone(),
+                    Some(rule.rule_id.clone()),
+                    "matched push rule",
+                );
             }
+            RuleMatch::UnresolvedClient => {
+                let mut decision = NotificationDecision::dont_notify(
+                    "client-side rule unresolved in E2EE context",
+                );
+                decision.matched_rule_id = Some(rule.rule_id.clone());
+                decision.unresolved_client_evaluation = true;
+                decision.blind_wakeup_required = true;
+                return decision;
+            }
+            RuleMatch::NoMatch => {}
         }
     }
     NotificationDecision::dont_notify("no push rule matched")
@@ -411,7 +448,7 @@ fn effective_watch_level(ctx: &NotificationEvalContext) -> Option<WatchLevel> {
     ctx.watch_level.or(ctx.realm_watch_level)
 }
 
-fn evaluate_watch_gate(ctx: &NotificationEvalContext) -> Option<NotificationDecision> {
+fn evaluate_default_watch(ctx: &NotificationEvalContext) -> Option<NotificationDecision> {
     let level = effective_watch_level(ctx)?;
     let core_ctx = PushRuleEventContext {
         mentions_actor: ctx.mentions_actor.unwrap_or(false),
@@ -421,17 +458,12 @@ fn evaluate_watch_gate(ctx: &NotificationEvalContext) -> Option<NotificationDeci
         is_e2ee: ctx.is_e2ee,
         local_decrypted: ctx.local_decrypted,
     };
-    let (decision, reason) = push_rule_core::evaluate_watch_level(level, &core_ctx);
+    let (decision, _) = push_rule_core::evaluate_watch_level(level, &core_ctx);
     match decision {
         PushRuleDecision::Notify => None,
         PushRuleDecision::DontNotify => {
-            let mut decision = if reason == push_rule_core::reason_code::MUTED {
-                NotificationDecision::dont_notify("watch muted")
-            } else {
-                NotificationDecision::dont_notify("watch level suppressed event")
-            };
+            let mut decision = NotificationDecision::dont_notify("watch level suppressed event");
             decision.watch_suppressed = true;
-            decision.muted_short_circuit = reason == push_rule_core::reason_code::MUTED;
             Some(decision)
         }
         PushRuleDecision::BlindWakeup => {
@@ -491,6 +523,12 @@ enum ConditionResult {
 
 fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -> ConditionResult {
     match condition {
+        PushCondition::FieldMatch { field, pattern } if field == "actor_id" => bool_result(
+            ctx.sender_actor_id
+                .as_ref()
+                .and_then(|actor| actor.canonical_key().ok())
+                .is_some_and(|key| glob_match(pattern, &key)),
+        ),
         PushCondition::FieldMatch { field, pattern } => {
             bool_result(context_field(ctx, field).is_some_and(|value| glob_match(pattern, value)))
         }
@@ -498,22 +536,27 @@ fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -
             if ctx.is_e2ee && !ctx.local_decrypted {
                 return ConditionResult::UnresolvedClient;
             }
-            bool_result(
-                ctx.body
-                    .as_deref()
-                    .is_some_and(|body| body.to_lowercase().contains(&pattern.to_lowercase())),
-            )
+            bool_result(ctx.body.as_deref().is_some_and(|body| {
+                let body = body.to_lowercase();
+                pattern
+                    .split('|')
+                    .any(|keyword| !keyword.is_empty() && body.contains(&keyword.to_lowercase()))
+            }))
         }
         PushCondition::MentionsActor {} => match ctx.mentions_actor {
             Some(value) => bool_result(value),
             None if ctx.is_e2ee && !ctx.local_decrypted => ConditionResult::UnresolvedClient,
             None => ConditionResult::NoMatch,
         },
-        PushCondition::IsDirectMessage {} => bool_result(ctx.is_direct_message),
-        PushCondition::MemberCount { pattern } => bool_result(
-            ctx.member_count
-                .is_some_and(|count| pattern.matches(u64::from(count))),
-        ),
+        PushCondition::IsDirectMessage {} => bool_result(ctx.is_direct_message == Some(true)),
+        PushCondition::MemberCount { pattern } => {
+            bool_result(ctx.member_count.is_some_and(|count| match count {
+                DisclosedMemberCount::Exact(n) => pattern.matches(n),
+                DisclosedMemberCount::Bucket { lower, upper } => {
+                    pattern.matches_bucket(lower, upper) == Ok(true)
+                }
+            }))
+        }
         PushCondition::StrandTrack { pattern } => bool_result(
             context_field(ctx, "strand_track").is_some_and(|track| glob_match(pattern, track)),
         ),
@@ -541,7 +584,6 @@ fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'
         "kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
         "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
-        "actor_id" => ctx.sender.as_deref(),
         "strand_track" => ctx.strand_track.as_deref(),
         "priority" => ctx.priority.as_deref(),
         "watch_state" => effective_watch_level(ctx).map(WatchLevel::as_wire),
@@ -699,12 +741,12 @@ mod tests {
     }
 
     #[test]
-    fn rule_kind_priority_precedes_document_order() {
+    fn first_enabled_match_uses_document_order_within_kind() {
         let rules = parse_push_rules(&serde_json::json!({
             "rules": [
                 {
-                    "rule_id": "underride.all",
-                    "kind": "underride",
+                    "rule_id": "override.all",
+                    "kind": "override",
                     "enabled": true,
                     "evaluation_locus": "client",
                     "conditions": [],
@@ -725,8 +767,54 @@ mod tests {
         let decision =
             evaluate_notification(Some(&rules), None, &NotificationEvalContext::default());
 
-        assert!(!decision.should_notify);
-        assert_eq!(decision.matched_rule_id.as_deref(), Some("override.mute"));
+        assert!(decision.should_notify);
+        assert_eq!(decision.matched_rule_id.as_deref(), Some("override.all"));
+    }
+
+    #[test]
+    fn explicit_rules_take_precedence_over_non_muted_defaults() {
+        let rules = parse_push_rules(&serde_json::json!({"rules":[
+            {"rule_id":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
+             "conditions":[{"kind":"contains_keyword","pattern":"urgent|紧急|P0"}],"actions":["notify"]}
+        ]})).unwrap();
+        let mut ctx = NotificationEvalContext {
+            watch_level: Some(WatchLevel::MentionsOnly),
+            is_e2ee: true,
+            local_decrypted: true,
+            body: Some("P0 incident".into()),
+            ..Default::default()
+        };
+        assert!(evaluate_notification(Some(&rules), None, &ctx).should_notify);
+        ctx.watch_level = Some(WatchLevel::Muted);
+        assert!(evaluate_notification(Some(&rules), None, &ctx).muted_short_circuit);
+        ctx.watch_level = Some(WatchLevel::All);
+        let empty = parse_push_rules(&serde_json::json!({"rules":[]})).unwrap();
+        assert!(!evaluate_notification(Some(&empty), None, &ctx).should_notify);
+        assert!(evaluate_notification(None, None, &ctx).should_notify);
+    }
+
+    #[test]
+    fn count_thresholds_use_authorized_disclosures() {
+        let doc = serde_json::json!({"rules":[
+            {"rule_id":"small","kind":"content","enabled":true,"evaluation_locus":"client",
+             "conditions":[{"kind":"member_count","pattern":{"op":"lte","value":10}}],"actions":["notify"]}
+        ]});
+        let config = parse_push_rules_for_buckets(&doc, &[(1, Some(10)), (11, None)]).unwrap();
+        let mut ctx = NotificationEvalContext::default();
+        assert!(!evaluate_notification(Some(&config), None, &ctx).should_notify);
+        ctx.member_count = Some(DisclosedMemberCount::Bucket {
+            lower: 1,
+            upper: Some(10),
+        });
+        assert!(evaluate_notification(Some(&config), None, &ctx).should_notify);
+        ctx.member_count = Some(DisclosedMemberCount::Exact(u64::from(u32::MAX) + 1));
+        assert!(!evaluate_notification(Some(&config), None, &ctx).should_notify);
+        assert_eq!(
+            parse_push_rules_for_buckets(&doc, &[(1, None)])
+                .unwrap_err()
+                .wire_code(),
+            "param_invalid"
+        );
     }
 
     #[test]
@@ -794,6 +882,18 @@ mod tests {
                 "exceptions": ["override.priority"]
             }
         })
+    }
+
+    #[test]
+    fn dnd_update_commits_only_an_entire_valid_document() {
+        let mut current = None;
+        let invalid = dnd_document(serde_json::json!([{"start":"09:00","end":"09:00"}]));
+        assert!(apply_dnd_update(&mut current, &invalid).is_err());
+        assert!(current.is_none());
+        let valid = dnd_document(serde_json::json!([{"start":"09:00","end":"11:00"}]));
+        apply_dnd_update(&mut current, &valid).unwrap();
+        assert!(apply_dnd_update(&mut current, &invalid).is_err());
+        assert_eq!(current, Some(parse_dnd_settings(&valid).unwrap()));
     }
 
     #[test]
