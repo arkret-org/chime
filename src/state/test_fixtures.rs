@@ -28,7 +28,6 @@ pub(crate) fn config(push_key: &str) -> PushDeviceConfig<'_> {
         platform: Some("android"),
         app_id: Some("app.example.android"),
         domestic_app_id: None,
-        registration_id: Some("reg-old"),
         display_name: Some("Alice Phone"),
         visible_notification_opt_in: false,
         request_id: Some("ak:request:01904100-0000-7000-8000-000000000020"),

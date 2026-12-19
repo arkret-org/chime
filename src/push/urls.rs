@@ -15,27 +15,8 @@ use super::errors::PushRegistrationError;
 #[cfg(feature = "http")]
 fn arkret_api_url(station_base_url: &str, path: &str) -> String {
     let base = station_base_url.trim_end_matches('/');
-    let path = path.trim_start_matches('/');
-    let path = path.strip_prefix("_arkret/").unwrap_or(path);
-
-    if base.ends_with("/_arkret") {
-        format!("{base}/{path}")
-    } else {
-        format!("{base}/_arkret/{path}")
-    }
-}
-
-#[cfg(feature = "http")]
-fn station_api_url(station_base_url: &str, path: &str) -> String {
-    let base = station_base_url.trim_end_matches('/');
-    let path = path.trim_start_matches('/');
-
-    if path.starts_with("_arkret/") {
-        return arkret_api_url(base, path);
-    }
-
-    let base = base.strip_suffix("/_arkret").unwrap_or(base);
-    format!("{base}/{path}")
+    let origin = base.strip_suffix("/_arkret").unwrap_or(base);
+    format!("{origin}{path}")
 }
 
 fn reject_credentials_and_secret_params<F>(
@@ -179,7 +160,7 @@ pub(super) fn try_station_api_url(
     path: &str,
 ) -> Result<String, PushRegistrationError> {
     validate_station_base_url(station_base_url)?;
-    Ok(station_api_url(station_base_url, path))
+    Ok(arkret_api_url(station_base_url, path))
 }
 
 #[cfg(feature = "http")]

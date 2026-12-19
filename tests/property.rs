@@ -10,9 +10,7 @@ use chime::{
 };
 use proptest::prelude::*;
 
-/// Strategy: ASCII tokens (alnum + `_-.`) of length 4..=96.
-/// Keeps the search space small enough for proptest defaults while
-/// still producing edge cases like "1", "aaa", "...".
+/// Tokens from the intersection of the supported ASCII alphabets.
 fn ascii_token(min: usize, max: usize) -> impl Strategy<Value = String> {
     proptest::string::string_regex(&format!("[A-Za-z0-9_\\-.]{{{min},{max}}}"))
         .expect("regex compiles")
@@ -64,7 +62,6 @@ proptest! {
             platform: platform.map(PushPlatform::as_str),
             app_id: Some(&app_id),
             domestic_app_id: None,
-            registration_id: None,
             display_name: None,
             visible_notification_opt_in: false,
             request_id: None,
@@ -78,40 +75,15 @@ proptest! {
 
     }
 
-    /// `build_unregister_device_request` with a missing push_key MUST
-    /// produce a request that omits push_key entirely and never echo caller data into a
-    /// field that would carry token material.
     #[test]
-    fn unregister_request_never_echoes_random_into_push_key(
-        registration_id in ascii_token(4, 32),
-    ) {
-        let device_id =
-            "ak:device:01904100-0000-7000-8000-000000000008".to_owned();
-        let prefs = PushPreferences {
-            enabled: true,
-            ..Default::default()
-        };
-        let binding = GatewayBinding::new(
-            PushGatewayType::Standard,
-            "https://push.example.com/_arkret/edge/push/notify",
+    fn revocation_preserves_exact_installation_id(registration_id in ascii_token(22, 128)) {
+        let account = arkret_wire::AccountId::new(
+            arkret_wire::DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
+            arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         );
-        let config = PushDeviceConfig {
-            account_id: Some(arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:bob.example").unwrap(), arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap())),
-            device_id: &device_id,
-            push_key: None,
-            platform: None,
-            app_id: None,
-            domestic_app_id: None,
-            registration_id: Some(&registration_id),
-            display_name: None,
-            visible_notification_opt_in: false,
-            request_id: None,
-        };
-
-        let request = build_unregister_device_request(&config, &binding, &prefs).expect("legal unregistration input");
-        prop_assert!(request.push_key.is_none());
-        prop_assert_eq!(request.registration_id.as_deref(), Some(registration_id.as_str()));
+        let request = build_unregister_device_request(
+            &account, "ak:device:01904100-0000-7000-8000-000000000008", &registration_id,
+        ).unwrap();
+        prop_assert_eq!(request.intent().registration_id.as_str().to_owned(), registration_id);
     }
-
-
 }

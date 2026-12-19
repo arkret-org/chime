@@ -7,33 +7,10 @@ into chime, and what does it get back".
 
 ## Push-token shape mapping
 
-inkson receives raw push tokens from the host platform's push subsystem
-(or its UnifiedPush distributor on platforms without a vendor push) and
-forwards them to chime as a `push_key` string plus a `PushPlatform`
-enum value. The string carries its own scheme prefix so the gateway
-side never has to guess.
-
-| inkson `Platform`                       | Vendor / transport            | `push_key` prefix       | `chime::PushPlatform` |
-| --------------------------------------- | ----------------------------- | ----------------------- | --------------------- |
-| `Platform::Android`                     | Firebase Cloud Messaging      | `fcm:<opaque-token>`    | `PushPlatform::Android` |
-| `Platform::Android` (degooglified)      | UnifiedPush distributor       | `unifiedpush:<endpoint>`| `PushPlatform::Android` |
-| `Platform::Ios`                         | Apple Push Notification svc   | `apns:<hex-token>`      | `PushPlatform::Ios`     |
-| `Platform::Macos`                       | UnifiedPush bridge / desktop  | `unifiedpush:<endpoint>`| `PushPlatform::Desktop` |
-| `Platform::Linux`                       | UnifiedPush distributor       | `unifiedpush:<endpoint>`| `PushPlatform::Desktop` |
-| `Platform::Windows`                     | UnifiedPush bridge            | `unifiedpush:<endpoint>`| `PushPlatform::Desktop` |
-| `Platform::Web`                         | Web Push (RFC 8030)           | `unifiedpush:<endpoint>`| `PushPlatform::Web`     |
-
-Notes:
-
-- The `fcm:` / `apns:` / `unifiedpush:` prefix is the gateway's primary
-  routing signal — inkson MUST NOT strip it.
-- The `PushPlatform` enum currently has four variants: `Android`,
-  `Ios`, `Web`, `Desktop`. `Linux` / `macOS` / `Windows` all collapse
-  into `Desktop`. inkson keeps the finer-grained `Platform` for its own
-  telemetry but downgrades when calling chime.
-- Web Push endpoints SHOULD be wrapped in `unifiedpush:` rather than a
-  bare HTTPS URL so the gateway router treats them as the same
-  transport family as desktop UnifiedPush.
+Pass the platform credential in the format required by the selected provider.
+Use the configured application ID for gateway routing. For Web Push, pass the
+endpoint in a form accepted by Chime's endpoint allowlist. The platform field
+is one of `android`, `ios`, `desktop`, or `web`.
 
 ## Station boundary
 
@@ -54,5 +31,6 @@ releases.
   binding cached locally), and the user's notification preferences.
   Returns a request struct sent to the account Station through the chime HTTP
   client (or an equivalent Station-only transport).
-- `chime::build_unregister_device_request(...)` — symmetric tear-down call
-  for device deregistration / sign-out strands.
+- `chime::build_unregister_device_request(account_id, device_id, registration_id)`
+  takes the original installation ID. Sign the intent digest and attach the route
+  event before submitting the request.

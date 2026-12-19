@@ -43,7 +43,7 @@ cargo build
 | Run tests across feature matrix | see [feature matrix](#feature-matrix) |
 | Format | `cargo fmt --all` |
 | Lint | `cargo clippy --all-features -- -D warnings` |
-| Build docs | `RUSTDOCFLAGs=-Dwarnings cargo doc --all-features --no-deps` |
+| Build docs | `RUSTDOCFLAGS=-Dwarnings cargo doc --all-features --no-deps` |
 | Check spelling | `typos` (install `cargo install typos-cli` first) |
 
 ### Feature matrix

@@ -2,7 +2,7 @@ use std::fmt;
 
 use zeroize::Zeroize;
 
-/// A.5 #2 — minimal `SecretString` wrapper for credential material the
+/// minimal `SecretString` wrapper for credential material the
 /// HTTP client must hold in memory (bearer tokens today; the surface is
 /// designed so we can extend it to other secrets later).
 ///

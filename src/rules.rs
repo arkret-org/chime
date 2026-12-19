@@ -507,17 +507,17 @@ fn bool_result(value: bool) -> ConditionResult {
 
 fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'a str> {
     match field {
-        "scope_ref.realm_id" | "realm_id" => match &ctx.scope_ref {
+        "scope_ref.realm_id" => match &ctx.scope_ref {
             Some(ScopeRef::Realm { realm_id }) => Some(realm_id.as_str()),
             _ => None,
         },
-        "strand_track" | "track_name" | "strand_id" if ctx.is_sidecar => None,
-        "kind" | "event_kind" => Some(ctx.event_kind.as_str()),
+        "strand_track" | "strand_id" if ctx.is_sidecar => None,
+        "kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
         "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
-        "actor_id" | "sender_actor_id" => ctx.sender.as_deref(),
-        "strand_track" | "track_name" => ctx.strand_track.as_deref(),
-        "priority" | "notification_priority" => ctx.priority.as_deref(),
+        "actor_id" => ctx.sender.as_deref(),
+        "strand_track" => ctx.strand_track.as_deref(),
+        "priority" => ctx.priority.as_deref(),
         "watch_state" => effective_watch_level(ctx).map(WatchLevel::as_wire),
         _ => None,
     }
@@ -651,7 +651,7 @@ mod tests {
                     "kind": "override",
                     "enabled": true,
                     "evaluation_locus": "client",
-                    "conditions": [{"kind": "field_match", "field": "realm_id", "pattern": test_realm.as_str()}],
+                    "conditions": [{"kind": "field_match", "field": "scope_ref.realm_id", "pattern": test_realm.as_str()}],
                     "actions": ["dont_notify"]
                 },
                 {
@@ -741,7 +741,7 @@ mod tests {
                 "kind": "override",
                 "enabled": true,
                 "evaluation_locus": "server",
-                "conditions": [{"kind": "field_match", "field": "realm_id", "pattern": "r1"}],
+                "conditions": [{"kind": "field_match", "field": "scope_ref.realm_id", "pattern": "r1"}],
                 "actions": ["dont_notify"]
             }]
         }))

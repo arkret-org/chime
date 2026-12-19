@@ -2,14 +2,14 @@
 
 use super::errors::PushRegistrationError;
 use super::urls::{
-    redact_push_key, require_non_empty, require_optional_non_empty, validate_push_gateway_url,
+    require_non_empty, require_optional_non_empty, validate_push_gateway_url,
     validate_webpush_endpoint_allowlist,
 };
 use super::wire::{
     ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
     PushPlatform,
 };
-use crate::{GatewayBinding, PushPreferences, hash_push_key};
+use crate::{GatewayBinding, PushPreferences};
 
 /// Build the Arkret register-device request body from app configuration,
 /// the target gateway binding, and stored push preferences.
@@ -34,7 +34,6 @@ use crate::{GatewayBinding, PushPreferences, hash_push_key};
 ///     platform: Some("android"),
 ///     app_id: Some("app.example.android"),
 ///     domestic_app_id: None,
-///     registration_id: None,
 ///     display_name: Some("Alice Phone"),
 ///     visible_notification_opt_in: false,
 ///     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
@@ -87,83 +86,31 @@ pub fn build_register_device_request(
     })
 }
 
-/// Build the Arkret unregister-device request body from app configuration,
-/// the target gateway binding, and stored push preferences.
-///
-/// ```rust
-/// use chime::{
-///     GatewayBinding, PushDeviceConfig, PushGatewayType, PushPreferences,
-///     build_unregister_device_request,
-/// };
-///
-/// let config = PushDeviceConfig {
-///     account_id: Some(arkret_wire::AccountId::new(
-///         arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-///         arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
-///     )),
-///     device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-///     push_key: None,
-///     platform: Some("android"),
-///     app_id: Some("app.example.android"),
-///     domestic_app_id: None,
-///     registration_id: Some("registration-test-00000001"),
-///     display_name: None,
-///     visible_notification_opt_in: false,
-///     request_id: None,
-/// };
-/// let binding = GatewayBinding::new(
-///     PushGatewayType::Standard,
-///     "https://push.example.com/_arkret/edge/push/notify",
-/// );
-/// let request =
-///     build_unregister_device_request(&config, &binding, &PushPreferences::default()).unwrap();
-/// assert_eq!(
-///     request.registration_id.as_deref(),
-///     Some("registration-test-00000001")
-/// );
-/// ```
+/// Prepare a revocation for the original installation on this account and device.
+/// Attach the signed route event after computing the intent digest.
 pub fn build_unregister_device_request(
-    config: &PushDeviceConfig<'_>,
-    binding: &GatewayBinding,
-    prefs: &PushPreferences,
+    account_id: &arkret_wire::AccountId,
+    device_id: &str,
+    registration_id: &str,
 ) -> Result<ChimePushUnregisterDeviceRequest, PushRegistrationError> {
-    require_non_empty("device_id", config.device_id)?;
-    if non_empty_str(&binding.push_gateway).is_some() {
-        validate_push_gateway_url(
-            &binding.push_gateway,
-            prefs.allow_insecure_loopback_push_gateway,
-        )?;
-    }
-
-    let platform = parse_platform(config.platform)?;
-    let app_id = binding.resolve_app_id(platform, config.app_id, config.domestic_app_id);
-    let push_key = binding
-        .push_key
-        .as_deref()
-        .or(config.push_key)
-        .and_then(non_empty_str);
-
+    require_non_empty("device_id", device_id)?;
+    let registration_id =
+        arkret_push::PushRegistrationId::new(registration_id).map_err(|reason| {
+            PushRegistrationError::InvalidField {
+                field: "registration_id",
+                reason: reason.to_owned(),
+            }
+        })?;
     Ok(ChimePushUnregisterDeviceRequest {
-        account_id: config.account_id.clone(),
-        device_id: config.device_id.to_owned(),
-        registration_id: non_empty_str(config.registration_id.unwrap_or_default())
-            .map(str::to_owned),
-        push_gateway: non_empty_str(&binding.push_gateway).map(str::to_owned),
-        push_key: push_key.map(str::to_owned),
-        push_key_hash: push_key.map(hash_push_key),
-        push_key_preview: push_key.map(redact_push_key),
-        app_id: app_id.map(str::to_owned),
-        ..Default::default()
+        account_id: account_id.clone(),
+        device_id: device_id.to_owned(),
+        registration_id,
+        event: None,
     })
 }
 
 fn parse_platform(value: Option<&str>) -> Result<Option<PushPlatform>, PushRegistrationError> {
     value.map(PushPlatform::try_from).transpose()
-}
-
-fn non_empty_str(value: &str) -> Option<&str> {
-    let value = value.trim();
-    (!value.is_empty()).then_some(value)
 }
 
 #[cfg(test)]
@@ -183,7 +130,6 @@ mod tests {
             platform,
             app_id: Some("app.example.android"),
             domestic_app_id: Some("app.example.android.cn"),
-            registration_id: Some("registration-test-00000001"),
             display_name: Some("Alice Phone"),
             visible_notification_opt_in: false,
             request_id: Some("ak:request:01904100-0000-7000-8000-000000000050"),
@@ -233,46 +179,20 @@ mod tests {
 
     #[test]
     fn unregister_request_supports_registration_id() {
-        let binding = binding(
-            PushGatewayType::Standard,
-            "https://push.example.com/_arkret/edge/push/notify",
-        );
+        let config = config(Some("ios"));
+        let account = config.account_id.as_ref().unwrap();
         let request = build_unregister_device_request(
-            &config(Some("ios")),
-            &binding,
-            &PushPreferences::default(),
+            account,
+            config.device_id,
+            "registration-test-00000001",
         )
         .unwrap();
+        assert_eq!(&request.account_id, account);
+        assert_eq!(request.device_id, config.device_id);
         assert_eq!(
-            request
-                .account_id
-                .as_ref()
-                .map(|account| account.principal_id.as_str()),
-            Some("ak:did_core:web:alice.example")
+            request.intent().registration_id.as_str(),
+            "registration-test-00000001"
         );
-        assert_eq!(
-            request.device_id,
-            "ak:device:01904100-0000-7000-8000-000000000004"
-        );
-        assert_eq!(
-            request.registration_id.as_deref(),
-            Some("registration-test-00000001")
-        );
-        assert_eq!(request.push_key.as_deref(), Some("fcm:very-secret-token"));
-        assert!(
-            request
-                .push_key_hash
-                .as_deref()
-                .is_some_and(|value| value.starts_with("sha256:"))
-        );
-        assert_eq!(
-            request.push_key_preview.as_deref(),
-            Some("fcm:<redacted,len=17>")
-        );
-        assert_eq!(request.app_id.as_deref(), Some("app.example.android"));
-        let draft = serde_json::to_value(&request).unwrap();
-        assert!(draft.get("request_id").is_none());
-        assert!(draft.get("idempotency_key").is_none());
     }
 
     #[test]
@@ -356,20 +276,6 @@ mod tests {
         let config_debug = format!("{:?}", config(Some("android")));
         assert!(config_debug.contains("fcm:<redacted"));
         assert!(!config_debug.contains("very-secret-token"));
-
-        let debug_binding = binding(
-            PushGatewayType::Standard,
-            "https://push.example.com/_arkret/edge/push/notify?debug=true",
-        );
-        let unregister = build_unregister_device_request(
-            &config(Some("android")),
-            &debug_binding,
-            &enabled_prefs(),
-        )
-        .unwrap();
-        let unregister_debug = format!("{unregister:?}");
-        assert!(!unregister_debug.contains("very-secret-token"));
-        assert!(!unregister_debug.contains("debug=true"));
     }
     #[test]
     fn visible_notification_opt_in_is_explicit_registration_state() {

@@ -2,8 +2,7 @@
 
 ## 注册 push 设备
 
-1. 从平台 SDK 取得 push token，保留传输前缀，例如
-   `fcm:<token>`、`apns:<token>`、`unifiedpush:<endpoint>`。
+1. 从平台 SDK 取得推送凭据，按目标提供商要求保留其格式。
 2. 构造 `PushDeviceConfig`，其中 `device_id`、`push_key`、`platform`、
    `app_id` 来自 host。Android 国内 OEM 路由可同时提供
    `domestic_app_id`。

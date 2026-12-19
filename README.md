@@ -38,10 +38,10 @@ remains `../arkret/spec/v1/`.
 
 ## Chinese docs
 
-简体中文接入文档见 [`zh/README.md`](zh/README.md)，包括
-[`zh/integration-guide.md`](zh/integration-guide.md)、
-[`zh/error-codes.md`](zh/error-codes.md) 和
-[`zh/production-checklist.md`](zh/production-checklist.md)。
+简体中文接入文档见 [`docs/zh/README.md`](docs/zh/README.md)，包括
+[`docs/zh/integration-guide.md`](docs/zh/integration-guide.md)、
+[`docs/zh/error-codes.md`](docs/zh/error-codes.md) 和
+[`docs/zh/production-checklist.md`](docs/zh/production-checklist.md)。
 
 ## Gateway Support
 
@@ -136,7 +136,6 @@ let config = PushDeviceConfig {
     platform: Some("android"),
     app_id: Some("app.example.android"),
     domestic_app_id: Some("app.example.android.cn"),
-    registration_id: None,
     display_name: Some("Alice Phone"),
     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
     visible_notification_opt_in: false,
@@ -171,7 +170,6 @@ assert_eq!(
 #     platform: None,
 #     app_id: None,
 #     domestic_app_id: None,
-#     registration_id: None,
 #     display_name: None,
 #     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 #     visible_notification_opt_in: false,
@@ -296,7 +294,7 @@ The crate maps to the Arkret v1 push HTTP binding:
 | `ak.edge.push.device_registration.command.unregister.v1` | `POST /_arkret/edge/push/device-registrations/unregister` | `build_unregister_device_request()` |
 | `ak.edge.push.command.notify.v1` | `POST /_arkret/edge/push/notify` | Gateway/server-side operation, not a client registration call. |
 
-Register/unregister builders keep the complete optional `AccountId {principal_id, station_id}` as local ownership metadata. It is never added to Station request bodies or headers. The registration body includes `request_id`. The response includes `push_target_id`, `registration_id` and optionally `expires_at`. The unregister body carries only `registration_id`.
+Register/unregister builders keep the complete `AccountId {principal_id, station_id}` as local ownership metadata. It is never added to Station request bodies or headers. The registration body includes `request_id`. The response includes `push_target_id`, `registration_id` and optionally `expires_at`. The unregister body carries the original `registration_id` and signed revocation event.
 
 Push notifications are derived wakeups, not canonical truth. For E2EE Realms, push gateways should receive only minimized metadata such as `push_target_id`, `wakeup_kind`, counts, priority/TTL/collapse hints, and optional body-free `push_hint`.
 

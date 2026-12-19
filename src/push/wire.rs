@@ -72,14 +72,6 @@ pub struct PushDeviceConfig<'a> {
     pub app_id: Option<&'a str>,
     /// Domestic Android app id used when `PushGatewayType::Bugle` is selected.
     pub domestic_app_id: Option<&'a str>,
-    /// Server-assigned registration id, when known.
-    ///
-    /// This is an opaque push-gateway-local string constrained only by
-    /// `push-operations.schema.json#/$defs/registration_id`
-    /// (`^[A-Za-z0-9._:-]{1,128}$`). It is deliberately **not** a typed-ID:
-    /// `pushreg` is not a registered `ak:<kind>`, so values must never be
-    /// written with an `ak:` prefix.
-    pub registration_id: Option<&'a str>,
     /// User-readable device name.
     pub display_name: Option<&'a str>,
     /// Explicit permission for provider-visible notification metadata.
@@ -97,7 +89,6 @@ impl fmt::Debug for PushDeviceConfig<'_> {
             .field("platform", &self.platform)
             .field("app_id", &self.app_id)
             .field("domestic_app_id", &self.domestic_app_id)
-            .field("registration_id", &self.registration_id)
             .field("display_name", &self.display_name)
             .field(
                 "visible_notification_opt_in",
@@ -235,32 +226,16 @@ impl ChimePushRegisterDeviceRequest {
 /// thing serialized onto the wire — chime derives it from this builder via
 /// [`Self::to_sdk_request`], which transmits the installation ID and signed revocation.
 ///
-/// Stability: v1 development phase; the shape may change aggressively.
-/// Build via `ChimePushUnregisterDeviceRequest { ..Default::default() }`
-/// from external crates.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Construct with [`crate::build_unregister_device_request`].
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ChimePushUnregisterDeviceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<arkret_wire::Event>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<AccountId>,
+    pub account_id: AccountId,
     pub device_id: String,
-    /// Opaque push-gateway-local registration id, not a typed-ID; see
-    /// [`PushDeviceConfig::registration_id`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub registration_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub push_gateway: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub push_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub push_key_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub push_key_preview: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub app_id: Option<String>,
+    pub registration_id: arkret_push::PushRegistrationId,
 }
 
 impl fmt::Debug for ChimePushUnregisterDeviceRequest {
@@ -268,45 +243,28 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
         f.debug_struct("ChimePushUnregisterDeviceRequest")
             .field("account_id", &self.account_id)
             .field("device_id", &self.device_id)
-            .field("registration_id", &self.registration_id)
-            .field(
-                "push_gateway",
-                &self.push_gateway.as_deref().map(redact_url),
-            )
-            .field("push_key", &self.push_key.as_deref().map(redact_push_key))
-            .field("push_key_hash", &self.push_key_hash)
-            .field("push_key_preview", &self.push_key_preview)
-            .field("app_id", &self.app_id)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl ChimePushUnregisterDeviceRequest {
-    pub fn intent(&self) -> Result<arkret_push::PushUnregisterDeviceIntent, PushRegistrationError> {
-        Ok(arkret_push::PushUnregisterDeviceIntent {
-            registration_id: arkret_push::PushRegistrationId::new(
-                self.registration_id
-                    .clone()
-                    .ok_or(PushRegistrationError::MissingField("registration_id"))?,
-            )
-            .map_err(|error| PushRegistrationError::InvalidField {
-                field: "registration_id",
-                reason: error.to_string(),
-            })?,
-        })
+    pub fn intent(&self) -> arkret_push::PushUnregisterDeviceIntent {
+        arkret_push::PushUnregisterDeviceIntent {
+            registration_id: self.registration_id.clone(),
+        }
     }
     pub fn registration_intent_digest(&self) -> Result<arkret_wire::Hash, PushRegistrationError> {
-        self.intent()?
-            .registration_intent_digest()
-            .map_err(|error| PushRegistrationError::InvalidField {
+        self.intent().registration_intent_digest().map_err(|error| {
+            PushRegistrationError::InvalidField {
                 field: "registration_intent_digest",
                 reason: error.to_string(),
-            })
+            }
+        })
     }
     pub fn to_sdk_request(
         &self,
     ) -> Result<arkret_push::PushUnregisterDeviceRequestBody, PushRegistrationError> {
-        let intent = self.intent()?;
+        let intent = self.intent();
         let event = self
             .event
             .clone()
@@ -315,8 +273,7 @@ impl ChimePushUnregisterDeviceRequest {
             field: "event",
             reason,
         };
-        if self.account_id.is_none()
-            || event.actor_id.as_account_id() != self.account_id.as_ref()
+        if event.actor_id.as_account_id() != Some(&self.account_id)
             || event.payload.get("device_id").and_then(|v| v.as_str())
                 != Some(self.device_id.as_str())
         {

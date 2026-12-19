@@ -42,7 +42,6 @@ fn register_desktop_device() -> Result<(), Box<dyn std::error::Error>> {
         platform: Some("desktop"),
         app_id: Some("im.arkret.desktop"),
         domestic_app_id: None,
-        registration_id: None,
         display_name: Some("Alice -- Tauri Desktop"),
         visible_notification_opt_in: false,
         request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),

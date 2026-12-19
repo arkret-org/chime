@@ -80,7 +80,6 @@ fn config<'a>() -> PushDeviceConfig<'a> {
         platform: Some("android"),
         app_id: Some("app.example.android"),
         domestic_app_id: None,
-        registration_id: Some("registration-test-00000001"),
         display_name: Some("Alice Phone"),
         visible_notification_opt_in: false,
         request_id: Some("ak:request:01904100-0000-7000-8000-000000000020"),
@@ -149,7 +148,12 @@ fn register_request() -> ChimePushRegisterDeviceRequest {
 }
 
 fn unregister_request() -> ChimePushUnregisterDeviceRequest {
-    let mut request = build_unregister_device_request(&config(), &binding(), &prefs()).unwrap();
+    let mut request = build_unregister_device_request(
+        config().account_id.as_ref().unwrap(),
+        config().device_id,
+        "registration-test-00000001",
+    )
+    .unwrap();
     request.event = Some(route_event(
         request.registration_intent_digest().unwrap(),
         true,
@@ -579,7 +583,7 @@ async fn does_not_retry_duplicate_conflict() {
     assert_eq!(requests.lock().unwrap().len(), 1);
 }
 
-/// A.5 #2 — formatting a [`ArkretPushClient`] through `{:?}` MUST
+/// formatting a [`ArkretPushClient`] through `{:?}` MUST
 /// NOT leak the bearer token. We assert the redaction marker is
 /// present and the secret is absent in both the option-empty and
 /// option-present arms so a future refactor that drops the

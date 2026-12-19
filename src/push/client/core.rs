@@ -26,7 +26,7 @@ pub struct ArkretPushClient {
 
 impl fmt::Debug for ArkretPushClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // A.5 #2 — `SecretString::Debug` already prints `<redacted>`,
+        // `SecretString::Debug` already prints `<redacted>`,
         // so handing the `Option<SecretString>` straight to
         // `debug_struct` cannot leak the token. The explicit cast to
         // `Option<&SecretString>` makes that contract grep-able.
