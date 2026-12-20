@@ -14,7 +14,7 @@ use crate::PushPreferences;
 
 static REGISTERED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     serde_json::json!({
-"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z","revision":1,"accepted_event_id":register_request().event.unwrap().event_id}).to_string()
+"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z","revision":"1","accepted_event_id":register_request().event.unwrap().event_id}).to_string()
 });
 
 struct MockHttpOutcome {
@@ -106,7 +106,7 @@ fn route_event(digest: arkret_wire::Hash, revoked: bool) -> arkret_wire::Event {
     use arkret_wire::{ActorId, DidUrl, EventId, ProducerEventProof, RealmId, ScopeRef};
     let device = config().device_id;
     let account = config().account_id.unwrap();
-    let mut payload = serde_json::json!({"account_id":account,"device_id":device,"push_route":"gateway:test","expected_server_revision":u64::from(revoked),"registration_intent_digest":digest});
+    let mut payload = serde_json::json!({"account_id":account,"device_id":device,"push_route":"gateway:test","expected_server_revision":u64::from(revoked).to_string(),"registration_intent_digest":digest});
     if revoked {
         payload["revoked"] = true.into();
     } else {
@@ -133,10 +133,10 @@ fn route_event(digest: arkret_wire::Hash, revoked: bool) -> arkret_wire::Event {
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: None,
-        jws: Some(arkret_wire::test_support::structural_only_detached_jws(
+        signature: Some(arkret_wire::test_support::structural_only_event_signature(
             &digest,
         )),
+        jws: None,
     });
     event
 }

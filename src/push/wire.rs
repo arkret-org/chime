@@ -315,7 +315,7 @@ mod tests {
         let register: PushRegisterDeviceResponseBody = serde_json::from_value(serde_json::json!({
             "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             "registration_id": "registration-test-00000001",
-            "accepted_event_id":arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[7;32]), "revision":1,
+            "accepted_event_id":arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[7;32]), "revision":"1",
             "expires_at": "2026-05-02T00:00:00.000Z"
         }))
         .unwrap();
