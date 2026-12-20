@@ -77,39 +77,45 @@ pub fn validate_push_gateway_url(
 
 /// Validate a WebPush endpoint against an optional allowlist.
 ///
-/// Empty allowlists accept both opaque WebPush tokens and HTTPS endpoints. When
-/// an allowlist is provided, `push_key` must be a WebPush endpoint URL, either
-/// directly or prefixed as `webpush:<endpoint>`, and its origin/host must match
-/// an allowlist entry.
+/// A WebPush credential must identify an HTTPS endpoint even without a host list.
+/// Accept raw URLs, provider-prefixed endpoints and browser subscription objects.
 pub fn validate_webpush_endpoint_allowlist(
     push_key: &str,
     allowlist: &[String],
 ) -> Result<(), PushRegistrationError> {
-    let Some(endpoint) = webpush_endpoint_from_push_key(push_key) else {
-        return if allowlist.is_empty() {
-            Ok(())
-        } else {
-            Err(PushRegistrationError::InvalidWebPushEndpoint {
-                endpoint: push_key.to_owned(),
-                reason: "allowlisted WebPush registrations must use an endpoint URL".to_owned(),
-            })
-        };
+    let invalid = || PushRegistrationError::InvalidWebPushEndpoint {
+        endpoint: String::new(),
+        reason: "invalid provider endpoint".to_owned(),
     };
-
+    let subscription: serde_json::Value;
+    let key = push_key.trim();
+    let key = key
+        .strip_prefix("webpush:")
+        .or_else(|| key.strip_prefix("unifiedpush:"))
+        .unwrap_or(key);
+    let endpoint = if key.starts_with('{') {
+        subscription = serde_json::from_str(key).map_err(|_| invalid())?;
+        subscription
+            .get("endpoint")
+            .and_then(|v| v.as_str())
+            .ok_or_else(invalid)?
+    } else {
+        key
+    };
     let url =
         Url::parse(endpoint).map_err(|error| PushRegistrationError::InvalidWebPushEndpoint {
-            endpoint: push_key.to_owned(),
+            endpoint: redact_webpush_endpoint(endpoint),
             reason: error.to_string(),
         })?;
 
     reject_credentials_and_secret_params(&url, || PushRegistrationError::InvalidWebPushEndpoint {
-        endpoint: push_key.to_owned(),
+        endpoint: redact_webpush_endpoint(endpoint),
         reason: "embedded credentials are not allowed".to_owned(),
     })?;
 
-    if url.scheme() != "https" {
+    if url.scheme() != "https" || url.fragment().is_some() || url.host_str().is_none() {
         return Err(PushRegistrationError::InvalidWebPushEndpoint {
-            endpoint: push_key.to_owned(),
+            endpoint: redact_webpush_endpoint(endpoint),
             reason: "WebPush endpoints must use HTTPS".to_owned(),
         });
     }
@@ -119,7 +125,7 @@ pub fn validate_webpush_endpoint_allowlist(
     }
 
     let origin = url_origin(&url).ok_or_else(|| PushRegistrationError::InvalidWebPushEndpoint {
-        endpoint: push_key.to_owned(),
+        endpoint: redact_webpush_endpoint(endpoint),
         reason: "endpoint URL has no host".to_owned(),
     })?;
 
@@ -130,7 +136,7 @@ pub fn validate_webpush_endpoint_allowlist(
         Ok(())
     } else {
         Err(PushRegistrationError::WebPushEndpointNotAllowed {
-            endpoint: push_key.to_owned(),
+            endpoint: redact_webpush_endpoint(endpoint),
             origin,
         })
     }
@@ -203,12 +209,6 @@ fn validate_station_base_url(value: &str) -> Result<(), PushRegistrationError> {
             reason: format!("unsupported URL scheme `{scheme}`"),
         }),
     }
-}
-
-fn webpush_endpoint_from_push_key(push_key: &str) -> Option<&str> {
-    let value = push_key.trim();
-    let endpoint = value.strip_prefix("webpush:").unwrap_or(value);
-    (endpoint.starts_with("https://") || endpoint.starts_with("http://")).then_some(endpoint)
 }
 
 fn webpush_allowlist_entry_matches(endpoint: &Url, entry: &str) -> bool {
@@ -322,15 +322,6 @@ pub(super) fn require_non_empty(
     } else {
         Err(PushRegistrationError::MissingField(name))
     }
-}
-
-pub(super) fn require_optional_non_empty<'a>(
-    name: &'static str,
-    value: Option<&'a str>,
-) -> Result<&'a str, PushRegistrationError> {
-    value
-        .and_then(non_empty)
-        .ok_or(PushRegistrationError::MissingField(name))
 }
 
 pub(super) fn non_empty(value: &str) -> Option<&str> {

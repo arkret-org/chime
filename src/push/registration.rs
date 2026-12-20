@@ -2,8 +2,7 @@
 
 use super::errors::PushRegistrationError;
 use super::urls::{
-    require_non_empty, require_optional_non_empty, validate_push_gateway_url,
-    validate_webpush_endpoint_allowlist,
+    require_non_empty, validate_push_gateway_url, validate_webpush_endpoint_allowlist,
 };
 use super::wire::{
     ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
@@ -30,8 +29,10 @@ use crate::{GatewayBinding, PushPreferences};
 ///         arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
 ///     )),
 ///     device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-///     push_key: Some("fcm:token"),
-///     platform: Some("android"),
+///     credential: chime::PlatformPushCredential {
+///         token: "fcm:token",
+///         platform: Some(chime::PushPlatform::Android),
+///     },
 ///     app_id: Some("app.example.android"),
 ///     domestic_app_id: None,
 ///     display_name: Some("Alice Phone"),
@@ -59,16 +60,21 @@ pub fn build_register_device_request(
     prefs: &PushPreferences,
 ) -> Result<ChimePushRegisterDeviceRequest, PushRegistrationError> {
     require_non_empty("device_id", config.device_id)?;
-    let push_key_value = binding.push_key.as_deref().or(config.push_key);
-    let push_key = require_optional_non_empty("push_key", push_key_value)?;
+    let push_key = config.credential.token;
+    require_non_empty("push_key", push_key)?;
     validate_push_gateway_url(
         &binding.push_gateway,
         prefs.allow_insecure_loopback_push_gateway,
     )?;
 
-    let platform = parse_platform(config.platform)?;
+    let platform = config.credential.platform;
     let app_id = binding.resolve_app_id(platform, config.app_id, config.domestic_app_id);
-    if platform == Some(PushPlatform::Web) {
+    if platform == Some(PushPlatform::Web)
+        || push_key.trim_start().starts_with("unifiedpush:")
+        || push_key.trim_start().starts_with("webpush:")
+        || push_key.trim_start().starts_with('{')
+        || push_key.contains("://")
+    {
         validate_webpush_endpoint_allowlist(push_key, &prefs.webpush_endpoint_allowlist)?;
     }
 
@@ -109,10 +115,6 @@ pub fn build_unregister_device_request(
     })
 }
 
-fn parse_platform(value: Option<&str>) -> Result<Option<PushPlatform>, PushRegistrationError> {
-    value.map(PushPlatform::try_from).transpose()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,8 +128,10 @@ mod tests {
                 arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
             )),
             device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-            push_key: Some("fcm:very-secret-token"),
-            platform,
+            credential: crate::PlatformPushCredential {
+                token: "fcm:very-secret-token",
+                platform: platform.map(|p| crate::PushPlatform::try_from(p).unwrap()),
+            },
             app_id: Some("app.example.android"),
             domestic_app_id: Some("app.example.android.cn"),
             display_name: Some("Alice Phone"),
@@ -207,7 +211,7 @@ mod tests {
     #[test]
     fn requires_register_push_key() {
         let mut config = config(Some("android"));
-        config.push_key = None;
+        config.credential.token = "";
         let binding = binding(
             PushGatewayType::Standard,
             "https://push.example.com/_arkret/edge/push/notify",
@@ -231,8 +235,8 @@ mod tests {
     #[test]
     fn validates_webpush_endpoint_allowlist() {
         let mut web_config = config(Some("web"));
-        web_config.push_key =
-            Some("webpush:https://updates.push.services.mozilla.com/wpush/v2/token-secret");
+        web_config.credential.token =
+            "webpush:https://updates.push.services.mozilla.com/wpush/v2/token-secret";
         let binding = binding(
             PushGatewayType::Standard,
             "https://push.example.com/_arkret/edge/push/notify",

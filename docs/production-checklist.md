@@ -6,14 +6,14 @@ platform receivers and call into chime for validation and wire-shape handling.
 
 ## Required Host Wiring
 
-- Route every decoded `ak.edge.push.command.notify.v1` request through the
-  SDK's `arkret_push::blind_payload_sanitizer` before showing UI.
-  Gateway-side notify wire types are not part of chime.
-- Drain local push queues before invalidating the device session.
-- Clear keypackage caches and persisted push preferences after deactivation.
-- Store push gateway credentials outside logs and crash reports.
-- Replay protection on inbound frames is host-relay responsibility;
-  chime does not track nonces.
+- Validate provider delivery and pass the extracted blind payload to
+  `WakeupCoordinator`. A signed notify request is for the gateway only.
+- Synchronize with the account Station and apply private push rules to
+  authenticated Events. Use one evaluation instant per batch.
+- Keep the route intent until the Station acknowledges the exact registration
+  or revocation. Invalidate local wakeups on account or installation changes.
+- Store credentials in the OS secret store. Keep them out of gateway preferences,
+  diagnostics, notification previews and metrics.
 
 ## Local Verification
 

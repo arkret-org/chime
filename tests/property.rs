@@ -46,6 +46,9 @@ proptest! {
         platform in arb_platform(),
         gateway in arb_gateway_type(),
     ) {
+        let push_key = if platform == Some(PushPlatform::Web) {
+            format!("https://push.example.com/device/{push_key}")
+        } else { push_key };
         let device_id = format!("ak:device:01904100-0000-7000-8000-{device_suffix}");
         let prefs = PushPreferences {
             enabled: true,
@@ -58,8 +61,7 @@ proptest! {
         let config = PushDeviceConfig {
             account_id: Some(arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(), arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap())),
             device_id: &device_id,
-            push_key: Some(&push_key),
-            platform: platform.map(PushPlatform::as_str),
+            credential: chime::PlatformPushCredential { token: &push_key, platform: platform },
             app_id: Some(&app_id),
             domestic_app_id: None,
             display_name: None,

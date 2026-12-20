@@ -20,7 +20,7 @@ async fn read_response_body(response: reqwest::Response) -> Result<String, PushR
             actual: usize::try_from(actual).unwrap_or(usize::MAX),
         });
     }
-    let mut body = Vec::with_capacity(length.unwrap_or_default() as usize);
+    let mut body = Vec::new();
     // Dropping the stream on overflow stops the native response or cancels
     // the Fetch reader. Never drain an over-limit response, even on errors.
     let mut chunks = response.bytes_stream();
@@ -39,8 +39,10 @@ async fn read_response_body(response: reqwest::Response) -> Result<String, PushR
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8(body)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    String::from_utf8(body).map_err(|_| PushRegistrationError::InvalidField {
+        field: "response",
+        reason: "expected UTF-8 JSON".into(),
+    })
 }
 
 /// HTTP response body plus Arkret response metadata.
@@ -57,6 +59,7 @@ pub(super) fn default_http_client() -> reqwest::Client {
     // forwarding the grant or proof to another destination.
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .build()
         .expect("initialize non-redirecting push transport")
 }
@@ -122,25 +125,33 @@ impl ArkretPushClient {
                 field: "station_url",
                 reason: error.to_string(),
             })?;
-        let proof = signer(&target, token)?;
+        let proof = signer(&target, token).await?;
         if proof.trim().is_empty() {
             return Err(PushRegistrationError::MissingField("dpop"));
         }
+        let sensitive = |name: &str, value: &str| {
+            let mut header = reqwest::header::HeaderValue::from_str(value).map_err(|_| {
+                PushRegistrationError::InvalidHeader {
+                    name: name.to_owned(),
+                }
+            })?;
+            header.set_sensitive(true);
+            Ok::<_, PushRegistrationError>(header)
+        };
         let mut request = self
             .http
             .post(target)
-            .header(reqwest::header::AUTHORIZATION, format!("DPoP {token}"))
-            .header("DPoP", proof)
+            .header(
+                reqwest::header::AUTHORIZATION,
+                sensitive("Authorization", &format!("DPoP {token}"))?,
+            )
+            .header("DPoP", sensitive("DPoP", &proof)?)
             .header(reqwest::header::USER_AGENT, self.user_agent.as_str())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body_bytes);
 
         if let Some(timeout) = self.timeout {
             request = request.timeout(timeout);
-        }
-
-        for (name, value) in &self.headers {
-            request = request.header(name, value);
         }
 
         let response = request.send().await?;

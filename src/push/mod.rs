@@ -44,6 +44,6 @@ pub use errors::{PushErrorKind, PushRegistrationError};
 pub use registration::{build_register_device_request, build_unregister_device_request};
 pub use urls::{redact_push_key, validate_push_gateway_url, validate_webpush_endpoint_allowlist};
 pub use wire::{
-    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
-    PushPlatform,
+    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PlatformPushCredential,
+    PushDeviceConfig, PushPlatform,
 };

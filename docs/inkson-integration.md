@@ -9,7 +9,9 @@ into chime, and what does it get back".
 
 Pass the platform credential in the format required by the selected provider.
 Use the configured application ID for gateway routing. For Web Push, pass the
-endpoint in a form accepted by Chime's endpoint allowlist. The platform field
+HTTPS endpoint directly, with a `webpush:` or `unifiedpush:` prefix, or as
+the `endpoint` of a browser subscription object. The same origin policy applies
+to all three forms. The platform field
 is one of `android`, `ios`, `desktop`, or `web`.
 
 ## Station boundary

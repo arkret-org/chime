@@ -38,8 +38,10 @@ fn register_desktop_device() -> Result<(), Box<dyn std::error::Error>> {
         // In a real Tauri integration this is the
         // `PushSubscription.endpoint` returned by the embedded
         // browser engine.
-        push_key: Some("webpush:https://fcm.googleapis.com/wp/AAA-fake-endpoint-aaaaaaaa"),
-        platform: Some("desktop"),
+        credential: chime::PlatformPushCredential {
+            token: "webpush:https://fcm.googleapis.com/wp/AAA-fake-endpoint-aaaaaaaa",
+            platform: Some(chime::PushPlatform::Desktop),
+        },
         app_id: Some("im.arkret.desktop"),
         domestic_app_id: None,
         display_name: Some("Alice -- Tauri Desktop"),

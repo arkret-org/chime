@@ -4,6 +4,8 @@
 //! - [`model`]: persisted state types + hash helper
 
 mod model;
+mod route;
+pub use route::PushRouteState;
 
 #[cfg(test)]
 pub(crate) mod test_fixtures;

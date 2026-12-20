@@ -10,8 +10,17 @@ use super::super::{REGISTER_DEVICE_PATH, SDK_USER_AGENT, UNREGISTER_DEVICE_PATH}
 use super::secret::SecretString;
 use super::transport::{ArkretHttpResponse, default_http_client};
 
+type ProofResult = Result<String, PushRegistrationError>;
+#[cfg(target_arch = "wasm32")]
+type ProofFuture<'a> = std::pin::Pin<Box<dyn Future<Output = ProofResult> + 'a>>;
+#[cfg(not(target_arch = "wasm32"))]
+type ProofFuture<'a> = std::pin::Pin<Box<dyn Future<Output = ProofResult> + Send + 'a>>;
+
+#[cfg(target_arch = "wasm32")]
+type ProofSigner = std::rc::Rc<dyn for<'a> Fn(&'a url::Url, &'a str) -> ProofFuture<'a>>;
+#[cfg(not(target_arch = "wasm32"))]
 type ProofSigner =
-    std::sync::Arc<dyn Fn(&url::Url, &str) -> Result<String, PushRegistrationError> + Send + Sync>;
+    std::sync::Arc<dyn for<'a> Fn(&'a url::Url, &'a str) -> ProofFuture<'a> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ArkretPushClient {
@@ -21,7 +30,6 @@ pub struct ArkretPushClient {
     pub(super) proof_signer: Option<ProofSigner>,
     pub(super) timeout: Option<Duration>,
     pub(super) user_agent: String,
-    pub(super) headers: Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
 }
 
 impl fmt::Debug for ArkretPushClient {
@@ -36,7 +44,6 @@ impl fmt::Debug for ArkretPushClient {
             .field("session_grant", &grant)
             .field("timeout", &self.timeout)
             .field("user_agent", &self.user_agent)
-            .field("header_count", &self.headers.len())
             .finish()
     }
 }
@@ -52,9 +59,8 @@ impl ArkretPushClient {
             http: default_http_client(),
             station_base_url: station_base_url.into(),
             session_grant: None,
-            timeout: None,
+            timeout: Some(Duration::from_secs(15)),
             user_agent: SDK_USER_AGENT.to_owned(),
-            headers: Vec::new(),
             proof_signer: None,
         }
     }
@@ -63,52 +69,28 @@ impl ArkretPushClient {
     pub fn with_dpop_session(
         mut self,
         grant: impl Into<String>,
-        signer: impl Fn(&url::Url, &str) -> Result<String, PushRegistrationError>
+        #[cfg(target_arch = "wasm32")] signer: impl for<'a> Fn(&'a url::Url, &'a str) -> ProofFuture<'a>
+        + 'static,
+        #[cfg(not(target_arch = "wasm32"))] signer: impl for<'a> Fn(
+            &'a url::Url,
+            &'a str,
+        ) -> ProofFuture<'a>
         + Send
         + Sync
         + 'static,
     ) -> Self {
         self.session_grant = Some(SecretString::new(grant));
-        self.proof_signer = Some(std::sync::Arc::new(signer));
+        #[cfg(target_arch = "wasm32")]
+        let signer = std::rc::Rc::new(signer);
+        #[cfg(not(target_arch = "wasm32"))]
+        let signer = std::sync::Arc::new(signer);
+        self.proof_signer = Some(signer);
         self
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
-    }
-
-    /// Transport metadata cannot override grant, proof or operation identity.
-    pub fn with_header(
-        mut self,
-        name: impl AsRef<str>,
-        value: impl AsRef<str>,
-    ) -> Result<Self, PushRegistrationError> {
-        let name_raw = name.as_ref();
-        let header_name =
-            reqwest::header::HeaderName::from_bytes(name_raw.as_bytes()).map_err(|_| {
-                PushRegistrationError::InvalidHeader {
-                    name: name_raw.to_owned(),
-                }
-            })?;
-        if header_name == super::super::ARKRET_REQUEST_ID_HEADER
-            || matches!(
-                header_name.as_str(),
-                "idempotency-key" | "authorization" | "dpop" | "x-arkret-session-grant"
-            )
-        {
-            return Err(PushRegistrationError::InvalidHeader {
-                name: name_raw.to_owned(),
-            });
-        }
-        let header_value =
-            reqwest::header::HeaderValue::from_str(value.as_ref()).map_err(|_| {
-                PushRegistrationError::InvalidHeader {
-                    name: name_raw.to_owned(),
-                }
-            })?;
-        self.headers.push((header_name, header_value));
-        Ok(self)
     }
 
     /// Post a pre-built [`ChimePushRegisterDeviceRequest`] through the

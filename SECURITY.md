@@ -35,19 +35,20 @@ When you report, please include:
 
 - `push_key` (FCM/APNs/WebPush tokens) MUST NOT appear in logs, debug
   output, or error messages.
-- Register/unregister bearer and session material is sent only to the signed-in
-  account's Station. A configured Gateway URL is request data and MUST NOT be
-  used as a client HTTP destination.
-- DIDs (`did:*`) MUST NOT appear in `push_hint` or any token-shaped wire field.
-- `ak.edge.push.command.notify.v1` payloads default to E2EE blind wakeup; only services
-  on the explicit `plaintext_visible_services` allowlist may receive
-  identifying metadata.
+- Only the account Station receives the device session grant and DPoP proof.
+  The gateway URL is registration data. The host must never send account
+  credentials to the gateway.
+- A visible notification requires explicit installation consent and an
+  authorized delivery policy. A failed blind wakeup cannot grant that consent.
 
 ### Blind-wakeup metadata
 
-Blind wakeups use only `route_tokens` and `devices[].target_route_token` for routing.
-The client obtains the security scope from the durable Event's signed `scope_ref`.
-Raw Realm IDs and membership lists must stay outside the blind wakeup.
+The signed Station-to-gateway notify request has a different contract from
+the provider payload. A blind provider payload may carry a pairwise
+`push_target_id`, a wakeup kind, an approved hint and bounded counts.
+The gateway strips route tokens, reason codes, audit envelopes, identities,
+event metadata and content. The client obtains the security scope from
+the durable Event's signed `scope_ref`.
 
 If you believe you have found a way to bypass any of those rules, treat
 it as a security report and use the private channels above.
@@ -66,60 +67,13 @@ it as a security report and use the private channels above.
   service maintainers.
 - Vulnerabilities in third-party crates listed in `Cargo.toml`. Report
   those upstream; we will pull a fixed dependency once it is available.
-- Misuse by callers that disable the privacy validators or feed an
-  attacker-controlled `plaintext_visible_services` allowlist.
+- Misuse by callers that disable the privacy validators.
 
 ## Inbound push frame handling
 
-`chime` does not ship inbound `ak.edge.push.command.notify.v1` frame
-validators — inbound wire-shape, privacy, and replay checks are owned by
-the host application (gateway-side payload sanitization lives in the
-SDK's `arkret_push::blind_payload_sanitizer`). The sections below
-capture the remaining host-side requirements.
-
-### Signature verification is the host's responsibility
-
-`chime` does **NOT** verify the signature on inbound push frames. This
-is intentional:
-
-1. The signing key set lives in the host's deployment configuration
-   (gateway service DIDs, key rotation cadence, allowlist of accepted
-   `kid` values), and chime cannot know that set without becoming a
-   service-discovery client.
-2. Different host integrations use different transport envelopes — APNs
-   provider tokens, FCM bearer tokens, WebPush VAPID, OEM-provider HMAC
-   headers — and chime would have to recapitulate each one to verify.
-3. Keeping the verifier outside chime keeps the request builders usable
-   as pure functions in tests and fuzzers without requiring the test to
-   manage a keystore.
-
-Host applications MUST:
-
-- verify the `Signature` / `Signature-Input` headers (RFC 9421) against
-  their configured set of accepted signer DIDs BEFORE handing the
-  decoded body to the SDK's blind-wakeup sanitizer;
-- treat a signature failure as `403` and drop the frame silently — do
-  not retry, do not surface to UI, do not log the body;
-- include the verifier's accepted `kid` set in their monitoring so
-  unexpected `kid` values page on appearance.
-
-### Stale-timestamp frame handling
-
-Inbound frames carry a signed creation timestamp header. The host MUST
-enforce a freshness window on that header:
-
-- **Recommended window: 5 minutes.**
-- Frames older than the window MUST be dropped before the blind-payload
-  sanitizer (`arkret_push::blind_payload_sanitizer::sanitize_blind_payload`)
-  runs. Old frames may carry signatures that
-  were valid at signing time but reference keys that have since
-  rotated; treating them as fresh defeats the rotation.
-- Clock skew tolerance MUST be symmetric and small (≤ 30 seconds).
-  Unbounded future timestamps are a replay vector — drop them.
-- Drops MUST be counted in monitoring (`chime.push.notify.rejected_total{reason="stale_timestamp"}`)
-  so a misconfigured upstream clock surfaces quickly.
-
-Replay protection on inbound frames (a per-`(device_id, nonce)` seen
-set covering at least the freshness window plus the host's broker
-retry budget) is likewise the host relay's responsibility; chime does
-not track nonces.
+The host checks provider provenance and removes the provider envelope.
+Pass the decoded blind payload to `WakeupCoordinator::receive`. Its SDK
+sanitizer checks the payload shape. No delivery can authorize a state
+change or prove that an Event happened. Coalesce repeated wakes, synchronize
+with the account Station and verify the resulting Events before displaying
+sensitive content. Reject stale account or installation bindings.

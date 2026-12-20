@@ -77,8 +77,10 @@ fn inkson_register_request(
             arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         )),
         device_id: "ak:device:01904100-0000-7000-8000-000000000007",
-        push_key: Some(token),
-        platform: Some(platform),
+        credential: chime::PlatformPushCredential {
+            token,
+            platform: Some(chime::PushPlatform::try_from(platform).unwrap()),
+        },
         app_id: Some(app_id),
         domestic_app_id: None,
         display_name: Some("inkson smoke device"),

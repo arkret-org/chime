@@ -37,6 +37,8 @@ mod readme_doctest {}
 mod gateway_binding;
 mod push;
 mod rules;
+mod wakeup;
+pub use wakeup::{WakeupCoordinator, WakeupPlan, validate_blind_wakeup_payload};
 mod state;
 
 pub use arkret_push::{
@@ -47,17 +49,17 @@ pub use gateway_binding::GatewayBinding;
 #[cfg(feature = "http")]
 pub use push::{ArkretHttpResponse, ArkretPushClient};
 pub use push::{
-    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
-    PushErrorKind, PushPlatform, PushRegistrationError, build_register_device_request,
-    build_unregister_device_request, redact_push_key, validate_push_gateway_url,
-    validate_webpush_endpoint_allowlist,
+    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PlatformPushCredential,
+    PushDeviceConfig, PushErrorKind, PushPlatform, PushRegistrationError,
+    build_register_device_request, build_unregister_device_request, redact_push_key,
+    validate_push_gateway_url, validate_webpush_endpoint_allowlist,
 };
 pub use rules::{
     DND_TZDB_VERSION, DisclosedMemberCount, DndSettingsRejection, NotificationDecision,
     NotificationEvalContext, NotificationSound, PushRulesRejection, apply_dnd_update,
     evaluate_notification, parse_dnd_settings, parse_push_rules, parse_push_rules_for_buckets,
 };
-pub use state::{PushRegistrationState, build_registration_state, hash_push_key};
+pub use state::{PushRegistrationState, PushRouteState, build_registration_state, hash_push_key};
 
 // -- PushGatewayType ---------------------------------------------------------
 
@@ -237,8 +239,7 @@ mod tests {
                 GatewayBinding::new(
                     PushGatewayType::Bugle,
                     "https://push.palpo.im/_arkret/edge/push/notify",
-                )
-                .with_push_key("vendor-token-cn-aaaaaaaaaa"),
+                ),
             ],
             ..Default::default()
         };

@@ -24,8 +24,10 @@ pub(crate) fn config(push_key: &str) -> PushDeviceConfig<'_> {
             arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         )),
         device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-        push_key: Some(push_key),
-        platform: Some("android"),
+        credential: crate::PlatformPushCredential {
+            token: push_key,
+            platform: Some(crate::PushPlatform::Android),
+        },
         app_id: Some("app.example.android"),
         domestic_app_id: None,
         display_name: Some("Alice Phone"),

@@ -76,8 +76,10 @@ fn config<'a>() -> PushDeviceConfig<'a> {
             arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         )),
         device_id: "ak:device:01904100-0000-7000-8000-000000000005",
-        push_key: Some("fcm:very-secret-token"),
-        platform: Some("android"),
+        credential: crate::PlatformPushCredential {
+            token: "fcm:very-secret-token",
+            platform: Some(crate::PushPlatform::Android),
+        },
         app_id: Some("app.example.android"),
         domestic_app_id: None,
         display_name: Some("Alice Phone"),
@@ -167,8 +169,9 @@ fn unregister_request() -> ChimePushUnregisterDeviceRequest {
 /// expected to carry a coland session grant. Tests that specifically
 /// exercise the "missing grant" path use raw `ArkretPushClient::new`.
 fn client(base_url: impl Into<String>) -> ArkretPushClient {
-    ArkretPushClient::new(base_url)
-        .with_dpop_session("test-session-grant", |_, _| Ok("proof.jwt".to_owned()))
+    ArkretPushClient::new(base_url).with_dpop_session("test-session-grant", |_, _| {
+        Box::pin(async { Ok("proof.jwt".to_owned()) })
+    })
 }
 
 #[tokio::test]
@@ -189,7 +192,10 @@ async fn retry_reuses_the_registration_body_with_fresh_proof() {
             "/_arkret/edge/push/device-registrations/register"
         );
         assert_eq!(grant, "grant");
-        Ok(format!("proof-{}", count.fetch_add(1, Ordering::SeqCst)))
+        Box::pin(std::future::ready(Ok(format!(
+            "proof-{}",
+            count.fetch_add(1, Ordering::SeqCst)
+        ))))
     });
     let request = register_request();
     for _ in 0..2 {
@@ -538,7 +544,9 @@ async fn default_register_uses_dpop() {
     }]);
 
     ArkretPushClient::new(base_url)
-        .with_dpop_session("coauth-grant-secret", |_, _| Ok("proof.jwt".to_owned()))
+        .with_dpop_session("coauth-grant-secret", |_, _| {
+            Box::pin(async { Ok("proof.jwt".to_owned()) })
+        })
         .register_device_with_request(&register_request())
         .await
         .unwrap();
@@ -599,7 +607,9 @@ fn session_grant_is_redacted_in_debug_output() {
     assert!(!no_token_debug.contains(secret));
 
     let with_token = ArkretPushClient::new("https://principal.example")
-        .with_dpop_session(secret, |_, _| Ok("proof.jwt".to_owned()));
+        .with_dpop_session(secret, |_, _| {
+            Box::pin(async { Ok("proof.jwt".to_owned()) })
+        });
     let debug = format!("{with_token:?}");
     assert!(
         !debug.contains(secret),
@@ -776,22 +786,5 @@ async fn unregister_reports_transient_errors_without_retrying() {
         );
         assert_eq!(error.retry_after(), Some("2"));
         assert_eq!(requests.lock().unwrap().len(), 1);
-    }
-}
-
-#[test]
-fn request_metadata_cannot_be_overridden_by_client_headers() {
-    for name in [
-        ARKRET_REQUEST_ID_HEADER,
-        "X-Arkret-Request-ID",
-        "Idempotency-Key",
-        "DPoP",
-        "Authorization",
-        "X-Arkret-Session-Grant",
-    ] {
-        let error = ArkretPushClient::new("https://station.example")
-            .with_header(name, "use-the-request-object")
-            .unwrap_err();
-        assert_eq!(error.kind(), PushErrorKind::InvalidHeader);
     }
 }

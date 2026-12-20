@@ -51,8 +51,10 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
 ///     )),
 ///     device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-///     push_key: Some("fcm:token"),
-///     platform: Some("android"),
+///     credential: chime::PlatformPushCredential {
+///         token: "fcm:token",
+///         platform: Some(chime::PushPlatform::Android),
+///     },
 ///     app_id: Some("app.example.android"),
 ///     domestic_app_id: None,
 ///     display_name: None,

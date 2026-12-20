@@ -49,6 +49,18 @@ pub enum PushErrorKind {
 const HISTORICAL_ONLY_REASON: &str = "historical_only";
 
 impl PushErrorKind {
+    /// Retry only while the original registration intent remains current.
+    pub const fn is_transient(self) -> bool {
+        matches!(
+            self,
+            Self::Network | Self::NetworkTimeout | Self::RateLimited | Self::TemporarilyUnavailable
+        )
+    }
+
+    pub const fn requires_reauthentication(self) -> bool {
+        matches!(self, Self::Unauthenticated)
+    }
+
     /// Map a Arkret `bridge/describe.failure_reason_codes` string to a stable kind.
     ///
     /// Returns `None` when the code is not part of the contract, so callers can
@@ -146,7 +158,7 @@ pub enum PushRegistrationError {
         request_id: Option<String>,
     },
     #[error(
-        "Arkret service response does not match expected HTTP {expected_status} contract (received {status})"
+        "invalid response status, framing or body for HTTP {expected_status} operation (received {status})"
     )]
     InvalidResponse {
         status: u16,

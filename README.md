@@ -132,8 +132,7 @@ let config = PushDeviceConfig {
         arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
     )),
     device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-    push_key: Some("fcm-or-apns-device-token"),
-    platform: Some("android"),
+    credential: chime::PlatformPushCredential { token: "fcm-or-apns-device-token", platform: Some(chime::PushPlatform::Android) },
     app_id: Some("app.example.android"),
     domestic_app_id: Some("app.example.android.cn"),
     display_name: Some("Alice Phone"),
@@ -166,8 +165,7 @@ assert_eq!(
 # let config = PushDeviceConfig {
 #     account_id: None,
 #     device_id: "ak:device:01904100-0000-7000-8000-000000000004",
-#     push_key: Some("fcm-or-apns-device-token"),
-#     platform: None,
+#     credential: chime::PlatformPushCredential { token: "fcm-or-apns-device-token", platform: None },
 #     app_id: None,
 #     domestic_app_id: None,
 #     display_name: None,
@@ -187,11 +185,11 @@ use chime::{ArkretPushClient, build_register_device_request};
 // This is the signed-in account's Station, never `binding.push_gateway`.
 let client = ArkretPushClient::new("https://station.example")
     .with_timeout(std::time::Duration::from_secs(10))
-    .with_dpop_session("account-grant", |url, grant| {
+    .with_dpop_session("account-grant", |url, grant| Box::pin(async move {
         // Sign a fresh POST proof with the holder key for this exact URL and grant.
         # let _ = (url, grant);
         # Err(chime::PushRegistrationError::MissingField("dpop"))
-    });
+    }));
 
 let request = build_register_device_request(&config, &binding, &prefs)?;
 let response = client
@@ -307,7 +305,7 @@ Arkret Client
         |
         v
    +---------+     PushPreferences { gateways: Vec<GatewayBinding> }
-   |  chime  | --> GatewayBinding { gateway_type, push_gateway, push_key, app_id }
+   |  chime  | --> GatewayBinding { gateway_type, push_gateway, app_id }
    +----+----+     build_register_device_request(config, binding, prefs)
         |          ArkretPushClient (optional)
         v

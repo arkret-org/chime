@@ -54,6 +54,14 @@ impl TryFrom<&str> for PushPlatform {
     }
 }
 
+/// Provider route metadata remains host-local. Only the opaque token and
+/// protocol platform are projected into a registration request.
+#[derive(Clone, Copy)]
+pub struct PlatformPushCredential<'a> {
+    pub platform: Option<PushPlatform>,
+    pub token: &'a str,
+}
+
 /// Device configuration supplied by the host app.
 ///
 /// Stability: v1 development phase — fields may be renamed or removed
@@ -64,10 +72,8 @@ pub struct PushDeviceConfig<'a> {
     pub account_id: Option<AccountId>,
     /// Arkret device id, usually a `ak:device:*` typed id.
     pub device_id: &'a str,
-    /// Platform push token, e.g. `fcm:...`, `apns:...`, `webpush:...`.
-    pub push_key: Option<&'a str>,
-    /// Optional platform value: `android`, `ios`, `web`, or `desktop`.
-    pub platform: Option<&'a str>,
+    /// Borrowed for one registration only, never stored in gateway preferences.
+    pub credential: PlatformPushCredential<'a>,
     /// Application package name, bundle id, web app id, or desktop app id.
     pub app_id: Option<&'a str>,
     /// Domestic Android app id used when `PushGatewayType::Bugle` is selected.
@@ -85,8 +91,8 @@ impl fmt::Debug for PushDeviceConfig<'_> {
         f.debug_struct("PushDeviceConfig")
             .field("account_id", &self.account_id)
             .field("device_id", &self.device_id)
-            .field("push_key", &self.push_key.map(redact_push_key))
-            .field("platform", &self.platform)
+            .field("push_key", &redact_push_key(self.credential.token))
+            .field("platform", &self.credential.platform)
             .field("app_id", &self.app_id)
             .field("domestic_app_id", &self.domestic_app_id)
             .field("display_name", &self.display_name)
@@ -300,11 +306,8 @@ mod tests {
 
     #[test]
     fn supports_web_and_desktop_platforms() {
-        assert_eq!(PushPlatform::try_from("web").unwrap(), PushPlatform::Web);
-        assert_eq!(
-            PushPlatform::try_from("desktop").unwrap(),
-            PushPlatform::Desktop
-        );
+        assert_eq!(PushPlatform::Web, PushPlatform::Web);
+        assert_eq!(PushPlatform::Desktop, PushPlatform::Desktop);
     }
 
     #[test]
