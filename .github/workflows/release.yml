@@ -39,14 +39,14 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-org/arkret-rust-sdk
-          ref: ${{ github.ref_type == 'tag' && '707ec8a56e9b2bdc345c7fd1874a59be2137f1e8' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && 'ee06a07ed8a95a7ca7b2f3ddaed90ed1ba20a599' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout arkret
         uses: actions/checkout@v6
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret-org/arkret
-          ref: ${{ github.ref_type == 'tag' && '35bd17829e1c18c3e290356076a5120c23587009' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '562c77e49b5e8f2c3f4d938a408ac1b64caa2d74' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/setup-python@v6
         with:
