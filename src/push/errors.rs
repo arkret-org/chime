@@ -38,15 +38,7 @@ pub enum PushErrorKind {
     Network,
     ResponseInvalid,
     HttpStatus,
-    /// Idempotency cache replay served only as a historical
-    /// diagnostic after key or binding state changed. Receivers MUST NOT
-    /// perform new reducer side effects; in particular chime consumers
-    /// MUST NOT trigger another push fanout from a `historical_only`
-    /// response.
-    HistoricalOnly,
 }
-
-const HISTORICAL_ONLY_REASON: &str = "historical_only";
 
 impl PushErrorKind {
     /// Retry only while the original registration intent remains current.
@@ -118,7 +110,6 @@ impl PushErrorKind {
                 arkret_wire::ReasonCode::PARAM_INVALID,
                 PushErrorKind::SchemaViolation,
             ),
-            (HISTORICAL_ONLY_REASON, PushErrorKind::HistoricalOnly),
         ];
         if let Some(&(_, kind)) = CODE_MAP.iter().find(|(c, _)| *c == code) {
             return Some(kind);
@@ -413,20 +404,19 @@ mod tests {
     }
 
     #[test]
-    fn historical_only_code_classifies() {
+    fn historical_replay_is_not_a_push_problem_code() {
+        // A historical no-fanout acknowledgment uses a duplicate device status.
+        // It must not shadow a real HTTP error with an invented problem code.
         assert_eq!(
-            PushErrorKind::from_failure_reason_code(HISTORICAL_ONLY_REASON),
-            Some(PushErrorKind::HistoricalOnly)
+            PushErrorKind::from_failure_reason_code("historical_only"),
+            None
         );
-    }
-
-    #[test]
-    fn historical_only_maps_200() {
-        let envelope = Problem::from_code(HISTORICAL_ONLY_REASON.to_owned(), "diagnostic")
+        let envelope = Problem::from_code("historical_only".to_owned(), "diagnostic")
             .with_instance("ak:request:01904100-0000-7000-8000-000000000012");
         assert_eq!(
-            classify_http_error(200, Some(&envelope)),
-            PushErrorKind::HistoricalOnly
+            classify_http_error(403, Some(&envelope)),
+            PushErrorKind::CapabilityDenied
         );
+        assert!(!classify_http_error(200, Some(&envelope)).is_transient());
     }
 }

@@ -305,9 +305,22 @@ mod tests {
     }
 
     #[test]
-    fn supports_web_and_desktop_platforms() {
-        assert_eq!(PushPlatform::Web, PushPlatform::Web);
-        assert_eq!(PushPlatform::Desktop, PushPlatform::Desktop);
+    fn platforms_round_trip_with_their_registered_names() {
+        for (platform, name) in [
+            (PushPlatform::Android, "android"),
+            (PushPlatform::Ios, "ios"),
+            (PushPlatform::Web, "web"),
+            (PushPlatform::Desktop, "desktop"),
+        ] {
+            assert_eq!(PushPlatform::try_from(name).unwrap(), platform);
+            assert_eq!(platform.as_str(), name);
+            let value = serde_json::json!(name);
+            assert_eq!(serde_json::to_value(platform).unwrap(), value);
+            assert_eq!(
+                serde_json::from_value::<PushPlatform>(value).unwrap(),
+                platform
+            );
+        }
     }
 
     #[test]
