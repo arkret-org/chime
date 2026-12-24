@@ -82,7 +82,6 @@ fn config<'a>() -> PushDeviceConfig<'a> {
         },
         app_id: Some("app.example.android"),
         domestic_app_id: None,
-        display_name: Some("Alice Phone"),
         visible_notification_opt_in: false,
         request_id: Some("ak:request:01904100-0000-7000-8000-000000000020"),
     }
@@ -160,6 +159,33 @@ fn unregister_request() -> ChimePushUnregisterDeviceRequest {
         true,
     ));
     request
+}
+
+#[test]
+fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
+    let original = register_request().to_sdk_request().unwrap();
+    let wire = serde_json::to_value(&original).unwrap();
+    for key in ["device_id", "display_name"] {
+        let mut legacy = wire.clone();
+        legacy[key] = if key == "device_id" {
+            serde_json::json!(config().device_id)
+        } else {
+            serde_json::json!("phone")
+        };
+        assert!(
+            serde_json::from_value::<arkret_push::PushRegisterDeviceRequestBody>(legacy).is_err()
+        );
+    }
+    let mut token = register_request();
+    token.push_key = "different-token".into();
+    assert!(token.to_sdk_request().is_err());
+    let mut visible = register_request();
+    visible.visible_notification_opt_in = !visible.visible_notification_opt_in;
+    assert!(visible.to_sdk_request().is_err());
+    let mut revoke = unregister_request();
+    revoke.registration_id =
+        arkret_push::PushRegistrationId::new("registration-test-00000002").unwrap();
+    assert!(revoke.to_sdk_request().is_err());
 }
 
 /// Build a happy-path client with a dummy session grant pre-attached.
@@ -253,6 +279,8 @@ async fn register_success_exposes_response_context_and_headers() {
         body.contains("\"push_gateway_url\":\"https://push.example.com/_arkret/edge/push/notify\"")
     );
     for forbidden in [
+        "\"device_id\"",
+        "\"display_name\"",
         "\"idempotency_key\"",
         "\"operation_id\"",
         "\"account_id\"",

@@ -135,7 +135,6 @@ let config = PushDeviceConfig {
     credential: chime::PlatformPushCredential { token: "fcm-or-apns-device-token", platform: Some(chime::PushPlatform::Android) },
     app_id: Some("app.example.android"),
     domestic_app_id: Some("app.example.android.cn"),
-    display_name: Some("Alice Phone"),
     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
     visible_notification_opt_in: false,
 };
@@ -168,7 +167,6 @@ assert_eq!(
 #     credential: chime::PlatformPushCredential { token: "fcm-or-apns-device-token", platform: None },
 #     app_id: None,
 #     domestic_app_id: None,
-#     display_name: None,
 #     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 #     visible_notification_opt_in: false,
 # };

@@ -57,7 +57,6 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///     },
 ///     app_id: Some("app.example.android"),
 ///     domestic_app_id: None,
-///     display_name: None,
 ///     visible_notification_opt_in: false,
 ///     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 /// };

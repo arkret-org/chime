@@ -64,7 +64,6 @@ proptest! {
             credential: chime::PlatformPushCredential { token: &push_key, platform: platform },
             app_id: Some(&app_id),
             domestic_app_id: None,
-            display_name: None,
             visible_notification_opt_in: false,
             request_id: None,
         };

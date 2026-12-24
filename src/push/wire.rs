@@ -78,8 +78,6 @@ pub struct PushDeviceConfig<'a> {
     pub app_id: Option<&'a str>,
     /// Domestic Android app id used when `PushGatewayType::Bugle` is selected.
     pub domestic_app_id: Option<&'a str>,
-    /// User-readable device name.
-    pub display_name: Option<&'a str>,
     /// Explicit permission for provider-visible notification metadata.
     pub visible_notification_opt_in: bool,
     /// Required registration intent ID. Persist and reuse it in the request body.
@@ -95,7 +93,6 @@ impl fmt::Debug for PushDeviceConfig<'_> {
             .field("platform", &self.credential.platform)
             .field("app_id", &self.app_id)
             .field("domestic_app_id", &self.domestic_app_id)
-            .field("display_name", &self.display_name)
             .field(
                 "visible_notification_opt_in",
                 &self.visible_notification_opt_in,
@@ -127,6 +124,7 @@ pub struct ChimePushRegisterDeviceRequest {
     pub event: Option<arkret_wire::Event>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
+    /// Local holder check only. The wire device identity is in the signed event.
     pub device_id: String,
     pub push_gateway: String,
     pub push_key: String,
@@ -134,8 +132,6 @@ pub struct ChimePushRegisterDeviceRequest {
     pub platform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
     pub visible_notification_opt_in: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -150,7 +146,6 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
             .field("push_key", &redact_push_key(&self.push_key))
             .field("platform", &self.platform)
             .field("app_id", &self.app_id)
-            .field("display_name", &self.display_name)
             .field(
                 "visible_notification_opt_in",
                 &self.visible_notification_opt_in,
@@ -172,12 +167,6 @@ impl ChimePushRegisterDeviceRequest {
                 field: "request_id",
                 reason: error.to_string(),
             })?,
-            device_id: arkret_wire::DeviceId::new(self.device_id.clone()).map_err(|error| {
-                PushRegistrationError::InvalidField {
-                    field: "device_id",
-                    reason: error.to_string(),
-                }
-            })?,
             push_gateway_url: self.push_gateway.clone(),
             push_key: arkret_push::PushKey::new(self.push_key.clone()).map_err(|error| {
                 PushRegistrationError::InvalidField {
@@ -187,7 +176,6 @@ impl ChimePushRegisterDeviceRequest {
             })?,
             platform: self.platform.clone(),
             app_id: self.app_id.clone(),
-            display_name: self.display_name.clone(),
             visible_notification_opt_in: Some(self.visible_notification_opt_in),
         })
     }

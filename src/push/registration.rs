@@ -35,7 +35,6 @@ use crate::{GatewayBinding, PushPreferences};
 ///     },
 ///     app_id: Some("app.example.android"),
 ///     domestic_app_id: None,
-///     display_name: Some("Alice Phone"),
 ///     visible_notification_opt_in: false,
 ///     request_id: Some("ak:request:01904100-0000-7000-8000-000000000001"),
 /// };
@@ -85,7 +84,6 @@ pub fn build_register_device_request(
         push_key: push_key.to_owned(),
         platform: platform.map(|value| value.as_str().to_owned()),
         app_id: app_id.map(str::to_owned),
-        display_name: config.display_name.map(str::to_owned),
         visible_notification_opt_in: config.visible_notification_opt_in,
         request_id: config.request_id.map(str::to_owned),
         ..Default::default()
@@ -134,7 +132,6 @@ mod tests {
             },
             app_id: Some("app.example.android"),
             domestic_app_id: Some("app.example.android.cn"),
-            display_name: Some("Alice Phone"),
             visible_notification_opt_in: false,
             request_id: Some("ak:request:01904100-0000-7000-8000-000000000050"),
         }
@@ -174,7 +171,6 @@ mod tests {
         assert_eq!(request.push_key, "fcm:very-secret-token");
         assert_eq!(request.platform.as_deref(), Some("android"));
         assert_eq!(request.app_id.as_deref(), Some("app.example.android.cn"));
-        assert_eq!(request.display_name.as_deref(), Some("Alice Phone"));
         assert_eq!(
             request.request_id.as_deref(),
             Some("ak:request:01904100-0000-7000-8000-000000000050")
