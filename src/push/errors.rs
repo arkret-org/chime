@@ -78,7 +78,7 @@ impl PushErrorKind {
                 PushErrorKind::Unauthenticated,
             ),
             (
-                arkret_wire::ErrorCode::SOFT_LOGGED_OUT,
+                arkret_wire::ReasonCode::SOFT_LOGGED_OUT,
                 PushErrorKind::Unauthenticated,
             ),
             (
@@ -103,19 +103,19 @@ impl PushErrorKind {
                 PushErrorKind::SchemaViolation,
             ),
             (
-                arkret_wire::ErrorCode::JSON_INVALID,
+                arkret_wire::ReasonCode::JSON_INVALID,
                 PushErrorKind::SchemaViolation,
             ),
             (
-                arkret_wire::ErrorCode::QUERY_INVALID,
+                arkret_wire::ReasonCode::QUERY_INVALID,
                 PushErrorKind::SchemaViolation,
             ),
             (
-                arkret_wire::ErrorCode::PARAM_MISSING,
+                arkret_wire::ReasonCode::PARAM_MISSING,
                 PushErrorKind::SchemaViolation,
             ),
             (
-                arkret_wire::ErrorCode::PARAM_INVALID,
+                arkret_wire::ReasonCode::PARAM_INVALID,
                 PushErrorKind::SchemaViolation,
             ),
             (HISTORICAL_ONLY_REASON, PushErrorKind::HistoricalOnly),

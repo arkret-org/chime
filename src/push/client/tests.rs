@@ -136,7 +136,6 @@ fn route_event(digest: arkret_wire::Hash, revoked: bool) -> arkret_wire::Event {
         signature: Some(arkret_wire::test_support::structural_only_event_signature(
             &digest,
         )),
-        jws: None,
     });
     event
 }
