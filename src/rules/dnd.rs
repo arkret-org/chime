@@ -41,11 +41,6 @@ fn validate_dnd_settings(settings: &DndSettings) -> Result<(), DndSettingsReject
             "schedule.timezone must be a canonical IANA timezone",
         ));
     }
-    if schedule.tzdb_version != DND_TZDB_VERSION {
-        return Err(dnd_rejection(format!(
-            "schedule.tzdb_version must be {DND_TZDB_VERSION}"
-        )));
-    }
     if schedule.all_day && !schedule.periods.is_empty() {
         return Err(dnd_rejection(
             "schedule.periods must be empty when schedule.all_day is true",

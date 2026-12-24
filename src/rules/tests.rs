@@ -244,7 +244,6 @@ fn dnd_document(periods: Value) -> Value {
             "enabled": true,
             "schedule": {
                 "timezone": "Asia/Shanghai",
-                "tzdb_version": DND_TZDB_VERSION,
                 "all_day": false,
                 "periods": periods
             },
@@ -369,10 +368,6 @@ fn dnd_requires_closed_canonical_document_and_current_tzdb() {
     let mut invalid_timezone = dnd_document(serde_json::json!([]));
     invalid_timezone["dnd"]["schedule"]["timezone"] = serde_json::json!("local");
     assert!(parse_dnd_settings(&invalid_timezone).is_err());
-
-    let mut invalid_tzdb = dnd_document(serde_json::json!([]));
-    invalid_tzdb["dnd"]["schedule"]["tzdb_version"] = serde_json::json!("future");
-    assert!(parse_dnd_settings(&invalid_tzdb).is_err());
 
     let mut unknown_field = dnd_document(serde_json::json!([]));
     unknown_field["dnd"]["unknown_mode"] = serde_json::json!(true);
