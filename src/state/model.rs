@@ -17,7 +17,7 @@ pub struct PushRegistrationState {
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
-    pub registration_id: Option<OpaqueLocalId>,
+    pub push_registration_handle: Option<OpaqueLocalId>,
     pub device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
@@ -79,13 +79,15 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
 ///     )
 ///     .unwrap(),
-///     registration_id: arkret_push::PushRegistrationId::new("registration-test-00000001")
-///         .unwrap(),
+///     push_registration_handle: arkret_push::PushRegistrationHandle::new(
+///         "registration-test-00000001",
+///     )
+///     .unwrap(),
 ///     expires_at: None,
 /// };
 /// let state = build_registration_state(&request, &response, None);
 /// assert_eq!(
-///     state.registration_id.as_deref(),
+///     state.push_registration_handle.as_deref(),
 ///     Some("registration-test-00000001")
 /// );
 /// ```
@@ -97,7 +99,7 @@ pub fn build_registration_state(
     PushRegistrationState {
         account_id: request.account_id.clone(),
         revision: response.revision,
-        registration_id: Some(response.registration_id.clone().into()),
+        push_registration_handle: Some(response.push_registration_handle.clone().into()),
         device_id: request.device_id.clone(),
         platform: request.platform.clone(),
         app_id: request.app_id.clone(),
@@ -142,8 +144,10 @@ mod tests {
                 "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             )
             .unwrap(),
-            registration_id: arkret_push::PushRegistrationId::new("registration-test-new-00001")
-                .unwrap(),
+            push_registration_handle: arkret_push::PushRegistrationHandle::new(
+                "registration-test-new-00001",
+            )
+            .unwrap(),
             expires_at: Some("2026-04-29T00:00:00.000Z".parse().expect("valid timestamp")),
         };
 
@@ -162,7 +166,7 @@ mod tests {
         assert_eq!(state.push_gateway, request.push_gateway);
         assert_eq!(state.platform.as_deref(), Some("android"));
         assert_eq!(
-            state.registration_id.as_deref(),
+            state.push_registration_handle.as_deref(),
             Some("registration-test-new-00001")
         );
         assert_eq!(state.push_key_preview, "fcm:<redacted,len=9>");

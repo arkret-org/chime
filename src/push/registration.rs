@@ -95,20 +95,20 @@ pub fn build_register_device_request(
 pub fn build_unregister_device_request(
     account_id: &arkret_wire::AccountId,
     device_id: &str,
-    registration_id: &str,
+    push_registration_handle: &str,
 ) -> Result<ChimePushUnregisterDeviceRequest, PushRegistrationError> {
     require_non_empty("device_id", device_id)?;
-    let registration_id =
-        arkret_push::PushRegistrationId::new(registration_id).map_err(|reason| {
+    let push_registration_handle =
+        arkret_push::PushRegistrationHandle::new(push_registration_handle).map_err(|reason| {
             PushRegistrationError::InvalidField {
-                field: "registration_id",
+                field: "push_registration_handle",
                 reason: reason.to_owned(),
             }
         })?;
     Ok(ChimePushUnregisterDeviceRequest {
         account_id: account_id.clone(),
         device_id: device_id.to_owned(),
-        registration_id,
+        push_registration_handle,
         event: None,
     })
 }
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn unregister_request_supports_registration_id() {
+    fn unregister_request_supports_push_registration_handle() {
         let config = config(Some("ios"));
         let account = config.account_id.as_ref().unwrap();
         let request = build_unregister_device_request(
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(&request.account_id, account);
         assert_eq!(request.device_id, config.device_id);
         assert_eq!(
-            request.intent().registration_id.as_str(),
+            request.intent().push_registration_handle.as_str(),
             "registration-test-00000001"
         );
     }

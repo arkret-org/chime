@@ -77,14 +77,22 @@ proptest! {
     }
 
     #[test]
-    fn revocation_preserves_exact_installation_id(registration_id in ascii_token(22, 128)) {
+    fn revocation_preserves_exact_installation_handle(
+        push_registration_handle in ascii_token(22, 128),
+    ) {
         let account = arkret_wire::AccountId::new(
             arkret_wire::DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
             arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         );
         let request = build_unregister_device_request(
-            &account, "ak:device:01904100-0000-7000-8000-000000000008", &registration_id,
-        ).unwrap();
-        prop_assert_eq!(request.intent().registration_id.as_str().to_owned(), registration_id);
+            &account,
+            "ak:device:01904100-0000-7000-8000-000000000008",
+            &push_registration_handle,
+        )
+        .unwrap();
+        prop_assert_eq!(
+            request.intent().push_registration_handle.as_str().to_owned(),
+            push_registration_handle
+        );
     }
 }

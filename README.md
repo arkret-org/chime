@@ -21,7 +21,7 @@ Arkret push notification gateway types, preferences, and device registration hel
 ## Registration retries and local notification rules
 
 Persist the registration intent and reuse its `request_id` when retrying the same
-operation. Unregister with the original `registration_id`. Success returns HTTP
+operation. Unregister with the original `push_registration_handle`. Success returns HTTP
 204 with no response body. Neither operation sends an idempotency header.
 
 After decrypting a message, set `mentions_actor` from the verified content and
@@ -264,7 +264,7 @@ into the signed-in account's Arkret Station.
 `chime` emits `tracing` events with the target prefix `chime`:
 
 ```text
-INFO  chime::push::client  Arkret push device registered (prebuilt body)  platform=android operation_id=ak.edge.push.device_registration.command.register.v1 request_id=ak:request:01904100-0000-7000-8000-000000000001
+INFO  chime::push::client  Arkret push device registered (prebuilt body)  platform=android operation=ak.edge.push.device_registration.command.register.v1 request_id=ak:request:01904100-0000-7000-8000-000000000001
 ```
 
 Subscribe with any `tracing-subscriber` layer; Sentry / OpenTelemetry
@@ -290,7 +290,7 @@ The crate maps to the Arkret v1 push HTTP binding:
 | `ak.edge.push.device_registration.command.unregister.v1` | `POST /_arkret/edge/push/device-registrations/unregister` | `build_unregister_device_request()` |
 | `ak.edge.push.command.notify.v1` | `POST /_arkret/edge/push/notify` | Gateway/server-side operation, not a client registration call. |
 
-Register/unregister builders keep the complete `AccountId {principal_id, station_id}` as local ownership metadata. It is never added to Station request bodies or headers. The registration body includes `request_id`. The response includes `push_target_id`, `registration_id` and optionally `expires_at`. The unregister body carries the original `registration_id` and signed revocation event.
+Register/unregister builders keep the complete `AccountId {principal_id, station_id}` as local ownership metadata. It is never added to Station request bodies or headers. The registration body includes `request_id`. The response includes `push_target_id`, `push_registration_handle` and optionally `expires_at`. The unregister body carries the original `push_registration_handle` and signed revocation event.
 
 Push notifications are derived wakeups, not canonical truth. For E2EE Realms, push gateways should receive only minimized metadata such as `push_target_id`, `wakeup_kind`, counts, priority/TTL/collapse hints, and optional body-free `push_hint`.
 

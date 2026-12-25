@@ -9,9 +9,9 @@ fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
     let project_realm =
         RealmId::new("ak:realm:ASIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi".to_owned()).unwrap();
     let rules = parse_push_rules(&serde_json::json!({"rules":[
-        {"rule_id":"project","kind":"override","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"project","kind":"override","enabled":true,"evaluation_locus":"client",
          "conditions":[{"kind":"strand_track","pattern":"discussion"}],"actions":["dont_notify"]},
-        {"rule_id":"private","kind":"content","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"private","kind":"content","enabled":true,"evaluation_locus":"client",
          "conditions":[{"kind":"field_match","field":"scope_ref.realm_id","pattern":private_realm.as_str()}],
          "actions":["notify"]}
     ]})).unwrap();
@@ -26,13 +26,13 @@ fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
     };
     let private = evaluate_notification(Some(&rules), None, &ctx);
     assert!(private.should_notify);
-    assert_eq!(private.matched_rule_id.as_deref(), Some("private"));
+    assert_eq!(private.matched_rule_key.as_deref(), Some("private"));
     ctx.scope_ref = Some(ScopeRef::realm(project_realm));
     ctx.is_sidecar = false;
     ctx.realm_watch_level = None;
     assert_eq!(
         evaluate_notification(Some(&rules), None, &ctx)
-            .matched_rule_id
+            .matched_rule_key
             .as_deref(),
         Some("project")
     );
@@ -54,7 +54,7 @@ fn first_matching_rule_wins() {
     let rules = parse_push_rules(&serde_json::json!({
         "rules": [
             {
-                "rule_id": "override.mute",
+                "rule_key": "override.mute",
                 "kind": "override",
                 "enabled": true,
                 "evaluation_locus": "client",
@@ -62,7 +62,7 @@ fn first_matching_rule_wins() {
                 "actions": ["dont_notify"]
             },
             {
-                "rule_id": "underride.all",
+                "rule_key": "underride.all",
                 "kind": "underride",
                 "enabled": true,
                 "evaluation_locus": "client",
@@ -81,7 +81,7 @@ fn first_matching_rule_wins() {
         },
     );
     assert!(!decision.should_notify);
-    assert_eq!(decision.matched_rule_id.as_deref(), Some("override.mute"));
+    assert_eq!(decision.matched_rule_key.as_deref(), Some("override.mute"));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn first_enabled_match_uses_document_order_within_kind() {
     let rules = parse_push_rules(&serde_json::json!({
         "rules": [
             {
-                "rule_id": "override.all",
+                "rule_key": "override.all",
                 "kind": "override",
                 "enabled": true,
                 "evaluation_locus": "client",
@@ -97,7 +97,7 @@ fn first_enabled_match_uses_document_order_within_kind() {
                 "actions": ["notify"]
             },
             {
-                "rule_id": "override.mute",
+                "rule_key": "override.mute",
                 "kind": "override",
                 "enabled": true,
                 "evaluation_locus": "client",
@@ -111,13 +111,13 @@ fn first_enabled_match_uses_document_order_within_kind() {
     let decision = evaluate_notification(Some(&rules), None, &NotificationEvalContext::default());
 
     assert!(decision.should_notify);
-    assert_eq!(decision.matched_rule_id.as_deref(), Some("override.all"));
+    assert_eq!(decision.matched_rule_key.as_deref(), Some("override.all"));
 }
 
 #[test]
 fn explicit_rules_take_precedence_over_non_muted_defaults() {
     let rules = parse_push_rules(&serde_json::json!({"rules":[
-        {"rule_id":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
          "conditions":[{"kind":"contains_keyword","keywords":["urgent","紧急","P0"]}],"actions":["notify"]}
     ]})).unwrap();
     let mut ctx = NotificationEvalContext {
@@ -140,9 +140,9 @@ fn explicit_rules_take_precedence_over_non_muted_defaults() {
 #[test]
 fn malformed_precedes_server_and_equal_tiers_keep_first_match() {
     let mut doc = serde_json::json!({"rules":[
-        {"rule_id":"first","kind":"content","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"first","kind":"content","enabled":true,"evaluation_locus":"client",
          "conditions":[{"kind":"contains_keyword","keywords":["Straße"]}],"actions":["dont_notify"]},
-        {"rule_id":"second","kind":"content","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"second","kind":"content","enabled":true,"evaluation_locus":"client",
          "conditions":[],"actions":["notify"]}
     ]});
     let context = NotificationEvalContext {
@@ -152,7 +152,7 @@ fn malformed_precedes_server_and_equal_tiers_keep_first_match() {
     };
     let rules = parse_push_rules(&doc).unwrap();
     let decision = evaluate_notification(Some(&rules), None, &context);
-    assert_eq!(decision.matched_rule_id.as_deref(), Some("first"));
+    assert_eq!(decision.matched_rule_key.as_deref(), Some("first"));
     assert!(!decision.should_notify);
     doc["rules"][0]["evaluation_locus"] = serde_json::json!("server");
     doc["rules"][1]["kind"] = serde_json::json!("override");
@@ -165,7 +165,7 @@ fn malformed_precedes_server_and_equal_tiers_keep_first_match() {
 #[test]
 fn count_thresholds_use_authorized_disclosures() {
     let doc = serde_json::json!({"rules":[
-        {"rule_id":"small","kind":"content","enabled":true,"evaluation_locus":"client",
+        {"rule_key":"small","kind":"content","enabled":true,"evaluation_locus":"client",
          "conditions":[{"kind":"member_count","pattern":{"op":"lte","value":10}}],"actions":["notify"]}
     ]});
     let config = parse_push_rules_for_buckets(&doc, &[(1, Some(10)), (11, None)]).unwrap();
@@ -190,7 +190,7 @@ fn count_thresholds_use_authorized_disclosures() {
 fn unresolved_e2ee_client_rule_requires_blind_wakeup() {
     let rules = parse_push_rules(&serde_json::json!({
         "rules": [{
-            "rule_id": "mention",
+            "rule_key": "mention",
             "kind": "underride",
             "enabled": true,
             "evaluation_locus": "client",
@@ -215,7 +215,7 @@ fn unresolved_e2ee_client_rule_requires_blind_wakeup() {
 fn server_locus_user_rule_is_rejected_as_unsupported_feature() {
     let rejection = parse_push_rules(&serde_json::json!({
         "rules": [{
-            "rule_id": "override.mute",
+            "rule_key": "override.mute",
             "kind": "override",
             "enabled": true,
             "evaluation_locus": "server",
@@ -271,10 +271,10 @@ fn only_the_first_matching_rule_can_bypass_dnd() {
     ])))
     .unwrap();
     let mut rules = parse_push_rules(&serde_json::json!({"rules":[
-        {"rule_id":"override.other","kind":"override","enabled":true,
+        {"rule_key":"override.other","kind":"override","enabled":true,
          "evaluation_locus":"client","conditions":[{"kind":"mentions_actor"}],
          "actions":["notify","highlight","sound_default"]},
-        {"rule_id":"override.priority","kind":"override","enabled":true,
+        {"rule_key":"override.priority","kind":"override","enabled":true,
          "evaluation_locus":"client","conditions":[{"kind":"mentions_actor"}],
          "actions":["notify"]}
     ]}))
@@ -409,14 +409,14 @@ fn dnd_all_day_is_explicit_and_cannot_mix_with_periods() {
 
 /// The coarse server-side watch gate and user rule evaluation are separate
 /// truths. When a rule set is rejected, its outcome must not be attributed
-/// to a user rule: `matched_rule_id` stays `None` and the decision reports
+/// to a user rule: `matched_rule_key` stays `None` and the decision reports
 /// the built-in policy, so an operator cannot read a suppression as "the
 /// actor's rule fired".
 #[test]
 fn rejected_rules_do_not_borrow_authority_from_the_coarse_watch_gate() {
     let document = serde_json::json!({
         "rules": [{
-            "rule_id": "override.mute",
+            "rule_key": "override.mute",
             "kind": "override",
             "enabled": true,
             "evaluation_locus": "server",
@@ -439,7 +439,7 @@ fn rejected_rules_do_not_borrow_authority_from_the_coarse_watch_gate() {
         },
     );
     assert!(decision.should_notify, "built-in default notifies");
-    assert_eq!(decision.matched_rule_id, None);
+    assert_eq!(decision.matched_rule_key, None);
     assert_eq!(decision.reason, "default notification policy");
 
     // The coarse watch gate still applies on its own authority, and its
@@ -454,5 +454,5 @@ fn rejected_rules_do_not_borrow_authority_from_the_coarse_watch_gate() {
         },
     );
     assert!(!muted.should_notify);
-    assert_eq!(muted.matched_rule_id, None);
+    assert_eq!(muted.matched_rule_key, None);
 }

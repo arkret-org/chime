@@ -152,9 +152,9 @@ pub(super) fn apply_dnd(
         return decision;
     }
     if decision
-        .matched_rule_id
+        .matched_rule_key
         .as_ref()
-        .is_some_and(|rule_id| dnd.exceptions.iter().any(|exception| exception == rule_id))
+        .is_some_and(|rule_key| dnd.exceptions.iter().any(|exception| exception == rule_key))
     {
         return decision;
     }

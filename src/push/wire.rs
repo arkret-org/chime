@@ -229,7 +229,7 @@ pub struct ChimePushUnregisterDeviceRequest {
     pub event: Option<arkret_wire::Event>,
     pub account_id: AccountId,
     pub device_id: String,
-    pub registration_id: arkret_push::PushRegistrationId,
+    pub push_registration_handle: arkret_push::PushRegistrationHandle,
 }
 
 impl fmt::Debug for ChimePushUnregisterDeviceRequest {
@@ -244,7 +244,7 @@ impl fmt::Debug for ChimePushUnregisterDeviceRequest {
 impl ChimePushUnregisterDeviceRequest {
     pub fn intent(&self) -> arkret_push::PushUnregisterDeviceIntent {
         arkret_push::PushUnregisterDeviceIntent {
-            registration_id: self.registration_id.clone(),
+            push_registration_handle: self.push_registration_handle.clone(),
         }
     }
     pub fn registration_intent_digest(&self) -> Result<arkret_wire::Hash, PushRegistrationError> {
@@ -315,7 +315,7 @@ mod tests {
     fn response_models_cover_frozen_wire_metadata() {
         let register: PushRegisterDeviceResponseBody = serde_json::from_value(serde_json::json!({
             "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
-            "registration_id": "registration-test-00000001",
+            "push_registration_handle": "registration-test-00000001",
             "accepted_event_id":arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[7;32]), "revision":"1",
             "expires_at": "2026-05-02T00:00:00.000Z"
         }))
@@ -326,7 +326,7 @@ mod tests {
             "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8"
         );
         assert_eq!(
-            register.registration_id.as_str(),
+            register.push_registration_handle.as_str(),
             "registration-test-00000001"
         );
         assert_eq!(
@@ -338,7 +338,7 @@ mod tests {
 
         serde_json::from_value::<PushRegisterDeviceResponseBody>(serde_json::json!({
             "ok": true,
-            "registration_id": "registration-test-00000001",
+            "push_registration_handle": "registration-test-00000001",
             "request_id": "ak:request:01904100-0000-7000-8000-000000000030"
         }))
         .expect_err("register outcome must reject non-spec response fields");

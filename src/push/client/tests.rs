@@ -14,7 +14,7 @@ use crate::PushPreferences;
 
 static REGISTERED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     serde_json::json!({
-"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","registration_id":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z","revision":"1","accepted_event_id":register_request().event.unwrap().event_id}).to_string()
+"push_target_id":"ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8","push_registration_handle":"registration-test-00000001","expires_at":"2026-04-29T00:00:00.000Z","revision":"1","accepted_event_id":register_request().event.unwrap().event_id}).to_string()
 });
 
 struct MockHttpOutcome {
@@ -183,8 +183,8 @@ fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
     visible.visible_notification_opt_in = !visible.visible_notification_opt_in;
     assert!(visible.to_sdk_request().is_err());
     let mut revoke = unregister_request();
-    revoke.registration_id =
-        arkret_push::PushRegistrationId::new("registration-test-00000002").unwrap();
+    revoke.push_registration_handle =
+        arkret_push::PushRegistrationHandle::new("registration-test-00000002").unwrap();
     assert!(revoke.to_sdk_request().is_err());
 }
 
@@ -253,7 +253,7 @@ async fn register_success_exposes_response_context_and_headers() {
         .unwrap();
 
     assert_eq!(
-        response.body.registration_id.as_str(),
+        response.body.push_registration_handle.as_str(),
         "registration-test-00000001"
     );
     assert_eq!(
@@ -282,7 +282,7 @@ async fn register_success_exposes_response_context_and_headers() {
         "\"device_id\"",
         "\"display_name\"",
         "\"idempotency_key\"",
-        "\"operation_id\"",
+        "\"operation\"",
         "\"account_id\"",
         "\"principal_id\"",
         "\"station_id\"",
@@ -416,7 +416,7 @@ async fn invalid_success_schema_is_invalid_response() {
     let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
         status: "200 OK",
         headers: vec![],
-        body: r#"{"ok":"yes","registration_id":42}"#,
+        body: r#"{"ok":"yes","push_registration_handle":42}"#,
     }]);
 
     let err = client(base_url)
@@ -528,7 +528,7 @@ async fn chunked_registration_accepts_limit_and_cancels_on_first_excess_byte() {
             );
         } else {
             assert_eq!(
-                result.unwrap().body.registration_id.as_str(),
+                result.unwrap().body.push_registration_handle.as_str(),
                 "registration-test-00000001"
             );
         }

@@ -126,7 +126,7 @@ impl ArkretPushClient {
         }
         tracing::info!(
             platform = body.platform.as_deref().unwrap_or("unspecified"),
-            operation_id =
+            operation =
                 arkret_wire::ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1,
             request_id = response.request_id.as_deref(),
             "Arkret push device registered (prebuilt body)"

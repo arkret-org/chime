@@ -33,6 +33,6 @@ releases.
   binding cached locally), and the user's notification preferences.
   Returns a request struct sent to the account Station through the chime HTTP
   client (or an equivalent Station-only transport).
-- `chime::build_unregister_device_request(account_id, device_id, registration_id)`
+- `chime::build_unregister_device_request(account_id, device_id, push_registration_handle)`
   takes the original installation ID. Sign the intent digest and attach the route
   event before submitting the request.

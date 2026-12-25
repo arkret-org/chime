@@ -30,7 +30,7 @@ fn evaluate_rule_chain(
             RuleMatch::Matched => {
                 return decision_from_actions(
                     rule.actions.clone(),
-                    Some(rule.rule_id.clone()),
+                    Some(rule.rule_key.clone()),
                     "matched push rule",
                 );
             }
@@ -38,7 +38,7 @@ fn evaluate_rule_chain(
                 let mut decision = NotificationDecision::dont_notify(
                     "client-side rule unresolved in E2EE context",
                 );
-                decision.matched_rule_id = Some(rule.rule_id.clone());
+                decision.matched_rule_key = Some(rule.rule_key.clone());
                 decision.unresolved_client_evaluation = true;
                 decision.blind_wakeup_required = true;
                 return decision;
@@ -59,7 +59,7 @@ fn default_decision(ctx: &NotificationEvalContext) -> NotificationDecision {
 
 fn decision_from_actions(
     actions: Vec<PushRuleAction>,
-    matched_rule_id: Option<String>,
+    matched_rule_key: Option<String>,
     reason: impl Into<String>,
 ) -> NotificationDecision {
     let dont_notify = actions.contains(&PushRuleAction::DontNotify);
@@ -77,7 +77,7 @@ fn decision_from_actions(
         should_notify: notify,
         highlight: notify && actions.contains(&PushRuleAction::Highlight),
         sound,
-        matched_rule_id,
+        matched_rule_key,
         actions: actions
             .into_iter()
             .map(|action| action.as_str().to_owned())
