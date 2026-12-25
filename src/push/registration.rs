@@ -98,13 +98,11 @@ pub fn build_unregister_device_request(
     push_registration_handle: &str,
 ) -> Result<ChimePushUnregisterDeviceRequest, PushRegistrationError> {
     require_non_empty("device_id", device_id)?;
-    let push_registration_handle =
-        arkret_push::PushRegistrationId::new(push_registration_handle).map_err(|reason| {
-            PushRegistrationError::InvalidField {
-                field: "push_registration_handle",
-                reason: reason.to_owned(),
-            }
-        })?;
+    let push_registration_handle = arkret_push::PushRegistrationId::new(push_registration_handle)
+        .map_err(|reason| PushRegistrationError::InvalidField {
+        field: "push_registration_handle",
+        reason: reason.to_owned(),
+    })?;
     Ok(ChimePushUnregisterDeviceRequest {
         account_id: account_id.clone(),
         device_id: device_id.to_owned(),
