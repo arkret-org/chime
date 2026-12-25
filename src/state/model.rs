@@ -79,7 +79,7 @@ pub fn hash_push_key(push_key: &str) -> String {
 ///         "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
 ///     )
 ///     .unwrap(),
-///     push_registration_handle: arkret_push::PushRegistrationHandle::new(
+///     push_registration_handle: arkret_push::PushRegistrationId::new(
 ///         "registration-test-00000001",
 ///     )
 ///     .unwrap(),
@@ -144,7 +144,7 @@ mod tests {
                 "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
             )
             .unwrap(),
-            push_registration_handle: arkret_push::PushRegistrationHandle::new(
+            push_registration_handle: arkret_push::PushRegistrationId::new(
                 "registration-test-new-00001",
             )
             .unwrap(),

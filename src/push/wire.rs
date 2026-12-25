@@ -229,7 +229,7 @@ pub struct ChimePushUnregisterDeviceRequest {
     pub event: Option<arkret_wire::Event>,
     pub account_id: AccountId,
     pub device_id: String,
-    pub push_registration_handle: arkret_push::PushRegistrationHandle,
+    pub push_registration_handle: arkret_push::PushRegistrationId,
 }
 
 impl fmt::Debug for ChimePushUnregisterDeviceRequest {

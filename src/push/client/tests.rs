@@ -184,7 +184,7 @@ fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
     assert!(visible.to_sdk_request().is_err());
     let mut revoke = unregister_request();
     revoke.push_registration_handle =
-        arkret_push::PushRegistrationHandle::new("registration-test-00000002").unwrap();
+        arkret_push::PushRegistrationId::new("registration-test-00000002").unwrap();
     assert!(revoke.to_sdk_request().is_err());
 }
 
