@@ -1,11 +1,11 @@
-//! Async HTTP client for the Arkret push register/unregister/describe endpoints.
+//! Async HTTP client for the Arkret push register/unregister endpoints.
 //!
 //! Available only when the `http` feature is enabled.
 //!
 //! This module is split into:
 //! - [`secret`]: `SecretString` zeroize-on-drop credential wrapper
 //! - [`transport`]: `ArkretHttpResponse` + low-level JSON request plumbing
-//! - [`core`]: the `ArkretPushClient` builder + high-level register/describe API
+//! - [`core`]: the `ArkretPushClient` builder + high-level register/unregister API
 
 mod core;
 mod secret;

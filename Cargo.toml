@@ -51,9 +51,9 @@ default = []
 ## On native targets this enables reqwest with rustls + a tokio
 ## backend. On wasm32 it enables reqwest's fetch backend.
 ##
-## also pulls in `zeroize` so bearer tokens stored on
+## also pulls in `zeroize` so DPoP access tokens stored on
 ## `ArkretPushClient` zero their heap allocation on drop. The
-## dependency is feature-gated because the bearer-token surface only
+## dependency is feature-gated because the HTTP credential storage only
 ## exists when the `http` client is compiled.
 http = ["dep:futures-util", "dep:reqwest", "dep:tracing", "dep:zeroize"]
 

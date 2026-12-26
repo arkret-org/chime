@@ -2,9 +2,7 @@ use std::fmt;
 
 use zeroize::Zeroize;
 
-/// minimal `SecretString` wrapper for credential material the
-/// HTTP client must hold in memory (bearer tokens today; the surface is
-/// designed so we can extend it to other secrets later).
+/// Stores DPoP access tokens held by the HTTP client.
 ///
 /// Semantics:
 /// - `Clone` is intentionally supported so the surrounding `ArkretPushClient` can remain `Clone`.
