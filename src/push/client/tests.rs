@@ -39,8 +39,16 @@ fn spawn_mock_server(responses: Vec<MockHttpOutcome>) -> (String, Arc<Mutex<Vec<
                 .unwrap()
                 .push(String::from_utf8_lossy(&buffer[..bytes_read]).to_string());
 
+            let content_type = if response
+                .body
+                .starts_with(r#"{"type":"https://arkret.org/problems/"#)
+            {
+                "application/problem+json"
+            } else {
+                "application/json"
+            };
             let mut raw = format!(
-                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                "HTTP/1.1 {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
                 response.status,
                 response.body.len()
             );
@@ -329,7 +337,7 @@ async fn unregister_not_found_is_not_a_station_success() {
             ARKRET_REQUEST_ID_HEADER,
             "ak:request:01904100-0000-7000-8000-000000000023",
         )],
-        body: r#"{"type":"https://arkret.org/problems/not_found","title":"Not found","status":404,"detail":"missing"}"#,
+        body: r#"{"type":"https://arkret.org/problems/not_found","recovery_class":"fail_terminal_no_retry","title":"Not found","status":404,"detail":"missing"}"#,
     }]);
 
     let error = client(base_url)
@@ -348,7 +356,7 @@ async fn unregister_not_found_is_not_a_station_success() {
 async fn classifies_json_error_responses() {
     let cases = [
         (
-            "400 Bad Request",
+            "422 Unprocessable Content",
             "schema_violation",
             PushErrorKind::SchemaViolation,
         ),
@@ -371,8 +379,12 @@ async fn classifies_json_error_responses() {
 
     for (status, code, expected) in cases {
         let status_number = &status[..3];
+        let recovery = match code {
+            "unauthenticated" => "reauthenticate_or_recover",
+            _ => "fail_terminal_no_retry",
+        };
         let body = format!(
-            r#"{{"type":"https://arkret.org/problems/{code}","title":"Test problem","status":{status_number},"detail":"x","instance":"ak:request:01904100-0000-7000-8000-000000000024"}}"#
+            r#"{{"type":"https://arkret.org/problems/{code}","recovery_class":"{recovery}","title":"Test problem","status":{status_number},"detail":"x","instance":"ak:request:01904100-0000-7000-8000-000000000024"}}"#
         );
         let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
             status,
@@ -540,7 +552,7 @@ async fn error_debug_redacts_problem_detail_and_extensions() {
     let (base_url, _) = spawn_mock_server(vec![MockHttpOutcome {
         status: "403 Forbidden",
         headers: vec![],
-        body: r#"{"type":"https://arkret.org/problems/capability_denied","title":"Capability denied","status":403,"detail":"token fcm:very-secret-token proof super-secret-proof","instance":"ak:request:01904100-0000-7000-8000-000000000025","proof":"super-secret-proof","push_key":"fcm:very-secret-token"}"#,
+        body: r#"{"type":"https://arkret.org/problems/capability_denied","recovery_class":"fail_terminal_no_retry","title":"Capability denied","status":403,"detail":"token fcm:very-secret-token proof super-secret-proof","instance":"ak:request:01904100-0000-7000-8000-000000000025","proof":"super-secret-proof","push_key":"fcm:very-secret-token"}"#,
     }]);
 
     let err = client(base_url)
@@ -607,7 +619,7 @@ async fn does_not_retry_duplicate_conflict() {
     let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
         status: "409 Conflict",
         headers: vec![],
-        body: r#"{"type":"https://arkret.org/problems/duplicate_conflict","title":"Duplicate conflict","status":409,"detail":"different body"}"#,
+        body: r#"{"type":"https://arkret.org/problems/duplicate_conflict","recovery_class":"fail_terminal_no_retry","title":"Duplicate conflict","status":409,"detail":"different body"}"#,
     }]);
 
     let err = client(base_url)
@@ -664,10 +676,10 @@ async fn register_reports_transient_errors_without_retrying() {
     ] {
         let body = match code {
             "rate_limited" => {
-                r#"{"type":"https://arkret.org/problems/rate_limited","title":"Rate limited","status":429,"detail":"slow"}"#
+                r#"{"type":"https://arkret.org/problems/rate_limited","recovery_class":"retry_exact_backoff","title":"Rate limited","status":429,"detail":"slow"}"#
             }
             _ => {
-                r#"{"type":"https://arkret.org/problems/temporarily_unavailable","title":"Temporarily unavailable","status":503,"detail":"down"}"#
+                r#"{"type":"https://arkret.org/problems/temporarily_unavailable","recovery_class":"retry_exact_backoff","title":"Temporarily unavailable","status":503,"detail":"down"}"#
             }
         };
         let (base_url, requests) = spawn_mock_server(vec![MockHttpOutcome {
@@ -703,7 +715,7 @@ async fn transient_hint_preserves_body_floor_zero_and_terminal_errors() {
                 .into_iter()
                 .map(|v| (RETRY_AFTER_HEADER, v))
                 .collect(),
-            body: r#"{"type":"https://arkret.org/problems/temporarily_unavailable","title":"Unavailable","status":503,"detail":"down","retry_after_ms":4500}"#,
+            body: r#"{"type":"https://arkret.org/problems/temporarily_unavailable","recovery_class":"retry_exact_backoff","title":"Unavailable","status":503,"detail":"down","retry_after_ms":4500}"#,
         }]);
         let error = client(base_url)
             .register_device_with_request(&register_request())
@@ -778,12 +790,12 @@ async fn unregister_reports_transient_errors_without_retrying() {
     for (status, body, expected) in [
         (
             "429 Too Many Requests",
-            r#"{"type":"https://arkret.org/problems/rate_limited","title":"Rate limited","status":429,"detail":"slow"}"#,
+            r#"{"type":"https://arkret.org/problems/rate_limited","recovery_class":"retry_exact_backoff","title":"Rate limited","status":429,"detail":"slow"}"#,
             PushErrorKind::RateLimited,
         ),
         (
             "503 Service Unavailable",
-            r#"{"type":"https://arkret.org/problems/temporarily_unavailable","title":"Temporarily unavailable","status":503,"detail":"down"}"#,
+            r#"{"type":"https://arkret.org/problems/temporarily_unavailable","recovery_class":"retry_exact_backoff","title":"Temporarily unavailable","status":503,"detail":"down"}"#,
             PushErrorKind::TemporarilyUnavailable,
         ),
     ] {
