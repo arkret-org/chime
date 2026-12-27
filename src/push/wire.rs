@@ -132,7 +132,13 @@ pub struct ChimePushRegisterDeviceRequest {
     pub platform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
-    pub visible_notification_opt_in: bool,
+    /// Omission and an explicit false bind different registration intents.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "arkret_canonical::serde_helpers::deserialize_non_null_optional"
+    )]
+    pub visible_notification_opt_in: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
 }
@@ -176,7 +182,7 @@ impl ChimePushRegisterDeviceRequest {
             })?,
             platform: self.platform.clone(),
             app_id: self.app_id.clone(),
-            visible_notification_opt_in: Some(self.visible_notification_opt_in),
+            visible_notification_opt_in: self.visible_notification_opt_in,
         })
     }
     pub fn registration_intent_digest(&self) -> Result<arkret_wire::Hash, PushRegistrationError> {

@@ -54,12 +54,28 @@ pub struct ArkretHttpResponse<T> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn default_http_client() -> reqwest::Client {
+fn native_http_builder() -> reqwest::ClientBuilder {
     // A proof is bound to this Station URL. Reject redirects instead of
     // forwarding the grant or proof to another destination.
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ArkretPushClient {
+    /// Trust only this PEM bundle for a Station with a private CA.
+    pub fn with_station_ca_pem(mut self, pem: &[u8]) -> Result<Self, PushRegistrationError> {
+        self.http = native_http_builder()
+            .tls_certs_only(reqwest::Certificate::from_pem_bundle(pem)?)
+            .build()?;
+        Ok(self)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn default_http_client() -> reqwest::Client {
+    native_http_builder()
         .build()
         .expect("initialize non-redirecting push transport")
 }

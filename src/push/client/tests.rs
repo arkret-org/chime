@@ -188,8 +188,19 @@ fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
     token.push_key = "different-token".into();
     assert!(token.to_sdk_request().is_err());
     let mut visible = register_request();
-    visible.visible_notification_opt_in = !visible.visible_notification_opt_in;
+    visible.visible_notification_opt_in = Some(true);
     assert!(visible.to_sdk_request().is_err());
+    visible.visible_notification_opt_in = None;
+    assert!(visible.to_sdk_request().is_err());
+    visible.event = Some(route_event(
+        visible.registration_intent_digest().unwrap(),
+        false,
+    ));
+    let pending = serde_json::to_value(&visible).unwrap();
+    assert!(pending.get("visible_notification_opt_in").is_none());
+    let restored: ChimePushRegisterDeviceRequest = serde_json::from_value(pending).unwrap();
+    let wire = serde_json::to_value(restored.to_sdk_request().unwrap()).unwrap();
+    assert!(wire.get("visible_notification_opt_in").is_none());
     let mut revoke = unregister_request();
     revoke.push_registration_handle =
         arkret_push::PushRegistrationId::new("registration-test-00000002").unwrap();

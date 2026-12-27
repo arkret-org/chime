@@ -84,7 +84,7 @@ pub fn build_register_device_request(
         push_key: push_key.to_owned(),
         platform: platform.map(|value| value.as_str().to_owned()),
         app_id: app_id.map(str::to_owned),
-        visible_notification_opt_in: config.visible_notification_opt_in,
+        visible_notification_opt_in: Some(config.visible_notification_opt_in),
         request_id: config.request_id.map(str::to_owned),
         ..Default::default()
     })
