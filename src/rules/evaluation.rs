@@ -148,7 +148,8 @@ fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -
         PushCondition::ContainsKeyword { keywords } => {
             matches!(
                 ctx.event_kind.as_str(),
-                "ak.message.create" | "ak.message.revise"
+                arkret_wire::event_kind_str::MESSAGE_CREATE
+                    | arkret_wire::event_kind_str::MESSAGE_REVISE
             ) && ctx
                 .body
                 .as_deref()
