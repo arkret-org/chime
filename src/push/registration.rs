@@ -13,8 +13,8 @@ use crate::{GatewayBinding, PushPreferences};
 /// Build the Arkret register-device request body from app configuration,
 /// the target gateway binding, and stored push preferences.
 ///
-/// The `binding`'s `push_key` and `app_id` overrides take priority over
-/// the matching fields in `config`. `prefs` carries policy fields only
+/// The binding may override the app ID. The push token comes from the
+/// device credential. Preferences carry policy fields only
 /// (loopback opt-in, webpush allowlist, …).
 ///
 /// ```rust

@@ -26,24 +26,28 @@ fn evaluate_rule_chain(
     ctx: &NotificationEvalContext,
 ) -> NotificationDecision {
     for rule in config.rules.iter().filter(|rule| rule.enabled) {
-        match rule_matches(rule, ctx) {
-            RuleMatch::Matched => {
-                return decision_from_actions(
-                    rule.actions.clone(),
-                    Some(rule.rule_key.clone()),
-                    "matched push rule",
-                );
-            }
-            RuleMatch::UnresolvedClient => {
-                let mut decision = NotificationDecision::dont_notify(
-                    "client-side rule unresolved in E2EE context",
-                );
-                decision.matched_rule_key = Some(rule.rule_key.clone());
-                decision.unresolved_client_evaluation = true;
-                decision.blind_wakeup_required = true;
-                return decision;
-            }
-            RuleMatch::NoMatch => {}
+        if rule.evaluation_locus != "client" {
+            continue;
+        }
+        // Push notifications section 4.5 requires the full ordered chain after local decryption.
+        // No rule has won yet, even when its envelope fields are available.
+        if ctx.is_e2ee && !ctx.local_decrypted {
+            let mut decision =
+                NotificationDecision::dont_notify("client-side rule unresolved in E2EE context");
+            decision.unresolved_client_evaluation = true;
+            decision.blind_wakeup_required = true;
+            return decision;
+        }
+        if rule
+            .conditions
+            .iter()
+            .all(|condition| condition_matches(condition, ctx))
+        {
+            return decision_from_actions(
+                rule.actions.clone(),
+                Some(rule.rule_key.clone()),
+                "matched push rule",
+            );
         }
     }
     NotificationDecision::dont_notify("no push rule matched")
@@ -131,101 +135,41 @@ pub(super) fn directed_event(ctx: &NotificationEvalContext) -> bool {
     ctx.mentions_actor.unwrap_or(false) || ctx.assigned_to_actor || ctx.schedule_target
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RuleMatch {
-    Matched,
-    NoMatch,
-    UnresolvedClient,
-}
-
-fn rule_matches(rule: &PushRule, ctx: &NotificationEvalContext) -> RuleMatch {
-    // `parse_push_rules` rejects every non-client locus, so `client` is the only
-    // reachable value here. Keep the branch closed rather than implicitly
-    // accepting an unknown locus: a rule the actor did not ask to be evaluated
-    // locally must never be applied to local state.
-    if rule.evaluation_locus != "client" {
-        return RuleMatch::NoMatch;
-    }
-    if ctx.is_e2ee && !ctx.local_decrypted {
-        return RuleMatch::UnresolvedClient;
-    }
-    let mut unresolved = false;
-    for condition in &rule.conditions {
-        match condition_matches(condition, ctx) {
-            ConditionResult::Matched => {}
-            ConditionResult::NoMatch => return RuleMatch::NoMatch,
-            ConditionResult::UnresolvedClient => unresolved = true,
-        }
-    }
-    if unresolved {
-        RuleMatch::UnresolvedClient
-    } else {
-        RuleMatch::Matched
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ConditionResult {
-    Matched,
-    NoMatch,
-    UnresolvedClient,
-}
-
-fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -> ConditionResult {
+fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -> bool {
     match condition {
-        PushCondition::FieldMatch { field, pattern } if field == "actor_id" => bool_result(
-            ctx.sender_actor_id
-                .as_ref()
-                .and_then(|actor| actor.canonical_key().ok())
-                .is_some_and(|key| glob_match(pattern, &key)),
-        ),
+        PushCondition::FieldMatch { field, pattern } if field == "actor_id" => ctx
+            .sender_actor_id
+            .as_ref()
+            .and_then(|actor| actor.canonical_key().ok())
+            .is_some_and(|key| glob_match(pattern, &key)),
         PushCondition::FieldMatch { field, pattern } => {
-            bool_result(context_field(ctx, field).is_some_and(|value| glob_match(pattern, value)))
+            context_field(ctx, field).is_some_and(|value| glob_match(pattern, value))
         }
         PushCondition::ContainsKeyword { keywords } => {
-            if !matches!(
+            matches!(
                 ctx.event_kind.as_str(),
                 "ak.message.create" | "ak.message.revise"
-            ) {
-                return ConditionResult::NoMatch;
-            }
-            if ctx.is_e2ee && !ctx.local_decrypted {
-                return ConditionResult::UnresolvedClient;
-            }
-            bool_result(
-                ctx.body
-                    .as_deref()
-                    .is_some_and(|body| arkret_push::contains_keyword(body, keywords)),
-            )
+            ) && ctx
+                .body
+                .as_deref()
+                .is_some_and(|body| arkret_push::contains_keyword(body, keywords))
         }
-        PushCondition::MentionsActor {} => match ctx.mentions_actor {
-            Some(value) => bool_result(value),
-            None if ctx.is_e2ee && !ctx.local_decrypted => ConditionResult::UnresolvedClient,
-            None => ConditionResult::NoMatch,
-        },
-        PushCondition::IsDirectMessage {} => bool_result(ctx.is_direct_message == Some(true)),
+        PushCondition::MentionsActor {} => ctx.mentions_actor == Some(true),
+        PushCondition::IsDirectMessage {} => ctx.is_direct_message == Some(true),
         PushCondition::MemberCount { pattern } => {
-            bool_result(ctx.member_count.is_some_and(|count| match count {
+            ctx.member_count.is_some_and(|count| match count {
                 DisclosedMemberCount::Exact(n) => pattern.matches(n),
                 DisclosedMemberCount::Bucket { lower, upper } => {
                     pattern.matches_bucket(lower, upper) == Ok(true)
                 }
-            }))
+            })
         }
-        PushCondition::StrandTrack { pattern } => bool_result(
-            context_field(ctx, "strand_track").is_some_and(|track| glob_match(pattern, track)),
-        ),
-        PushCondition::WatchState { pattern } => bool_result(
-            effective_watch_level(ctx).is_some_and(|level| pattern.matches(level.as_wire())),
-        ),
-    }
-}
-
-fn bool_result(value: bool) -> ConditionResult {
-    if value {
-        ConditionResult::Matched
-    } else {
-        ConditionResult::NoMatch
+        PushCondition::StrandTrack { pattern } => {
+            context_field(ctx, "strand_track").is_some_and(|track| glob_match(pattern, track))
+        }
+        PushCondition::WatchState { pattern } => {
+            effective_watch_level(ctx).is_some_and(|level| pattern.matches(level.as_wire()))
+        }
     }
 }
 

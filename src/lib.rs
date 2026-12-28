@@ -59,7 +59,7 @@ pub use rules::{
     NotificationEvalContext, NotificationSound, PushRulesRejection, apply_dnd_update,
     evaluate_notification, parse_dnd_settings, parse_push_rules, parse_push_rules_for_buckets,
 };
-pub use state::{PushRegistrationState, PushRouteState, build_registration_state, hash_push_key};
+pub use state::{PushRegistrationState, build_registration_state, hash_push_key};
 
 // -- PushGatewayType ---------------------------------------------------------
 
@@ -132,7 +132,7 @@ pub struct PushPreferences {
     /// Gateway bindings to register against.
     ///
     /// Each binding carries its own gateway type, URL, and optional
-    /// per-binding `push_key` / `app_id` overrides. Every binding is
+    /// per-binding `app_id` override. Every binding is
     /// exercised independently.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gateways: Vec<GatewayBinding>,

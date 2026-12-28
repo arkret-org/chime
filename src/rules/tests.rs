@@ -208,6 +208,8 @@ fn unresolved_e2ee_client_rule_requires_blind_wakeup() {
         },
     );
     assert!(decision.blind_wakeup_required);
+    assert!(decision.unresolved_client_evaluation);
+    assert_eq!(decision.matched_rule_key, None);
     assert!(!decision.should_notify);
 }
 

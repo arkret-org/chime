@@ -4,7 +4,7 @@
 
 > **Stability:** v1 development phase. The public API and persisted formats
 > may change aggressively without backward compatibility. Canonical outcome
-> and error wire types are consumed directly from `arkret-models-applet`
+> and error wire types are consumed directly from `arkret-push`
 > and `arkret-wire`.
 
 Arkret push notification gateway types, preferences, and device registration helpers.
@@ -275,7 +275,7 @@ exporters work without further glue.
 | Symptom | Likely cause |
 | ------- | ------------ |
 | `MissingField("session_grant")` returned before any HTTP request | Attach the grant and proof signer with `with_dpop_session`. |
-| `InvalidPushGatewayUrl { reason: "scheme must be https" }` | HTTP push gateway URL in production. Allow loopback only if you're testing locally. |
+| `InvalidPushGatewayUrl { reason: "plain HTTP is only allowed for loopback development URLs" }` | HTTP push gateway URL in production. Allow loopback only if you're testing locally. |
 | `WebPushEndpointNotAllowed` | The browser-issued endpoint origin is not in `webpush_endpoint_allowlist`. Add the origin or host pattern. |
 | `Gone` (HTTP 410) | The push token was retired. Drop the local registration and let the device generate a new token before re-registering. |
 | `Unauthenticated` after token refresh | Check the grant and holder key binding before retrying. |

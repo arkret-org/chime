@@ -4,7 +4,7 @@ use arkret_push::push_rule_core::{
     self, EventContext as PushRuleEventContext, ShouldNotify as PushRuleDecision, WatchLevel,
 };
 use arkret_push::{
-    DndDocument, DndSettings, PushCondition, PushRule, PushRuleAction, PushRulesConfiguration,
+    DndDocument, DndSettings, PushCondition, PushRuleAction, PushRulesConfiguration,
 };
 #[cfg(test)]
 use arkret_wire::RealmId;

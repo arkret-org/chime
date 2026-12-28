@@ -39,7 +39,8 @@ cargo build
 | ---- | ------- |
 | Build (default features) | `cargo build` |
 | Build (all features) | `cargo build --all-features` |
-| Run tests (default) | `cargo test` |
+| Run all tests including HTTP transport | `cargo test --all-features` |
+| Run tests (default, without HTTP) | `cargo test` |
 | Run tests across feature matrix | see [feature matrix](#feature-matrix) |
 | Format | `cargo fmt --all` |
 | Lint | `cargo clippy --all-features -- -D warnings` |

@@ -49,10 +49,6 @@ impl PushErrorKind {
         )
     }
 
-    pub const fn requires_reauthentication(self) -> bool {
-        matches!(self, Self::Unauthenticated)
-    }
-
     /// Map a Arkret `bridge/describe.failure_reason_codes` string to a stable kind.
     ///
     /// Returns `None` when the code is not part of the contract, so callers can
