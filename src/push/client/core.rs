@@ -106,37 +106,35 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushRegisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushRegisterDeviceResponseBody>, PushRegistrationError> {
-        if self
-            .session_grant
-            .as_ref()
-            .is_none_or(|grant| grant.expose().trim().is_empty())
-        {
-            return Err(PushRegistrationError::MissingField("session_grant"));
-        }
-        let sdk_body = body.to_sdk_request()?;
-        let response: ArkretHttpResponse<arkret_push::PushRegisterDeviceResponseBody> =
-            self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
+        let start = web_time::Instant::now();
+        let result = async {
+            if self
+                .session_grant
+                .as_ref()
+                .is_none_or(|grant| grant.expose().trim().is_empty())
+            {
+                return Err(PushRegistrationError::MissingField("session_grant"));
+            }
+            let sdk_body = body.to_sdk_request()?;
+            let response: ArkretHttpResponse<arkret_push::PushRegisterDeviceResponseBody> =
+                self.post_json(REGISTER_DEVICE_PATH, &sdk_body).await?;
 
-        if response.body.accepted_event_id != sdk_body.event.event_id
-            || Some(response.body.revision) != sdk_body.expected_response_revision().ok()
-        {
-            return Err(PushRegistrationError::InvalidResponse {
-                status: 200,
-                expected_status: 200,
-                request_id: response.request_id,
-                retry_after: response.retry_after,
-                retry_hint: response.retry_hint,
-            });
+            if response.body.accepted_event_id != sdk_body.event.event_id
+                || Some(response.body.revision) != sdk_body.expected_response_revision().ok()
+            {
+                return Err(PushRegistrationError::InvalidResponse {
+                    status: 200,
+                    expected_status: 200,
+                    request_id: response.request_id,
+                    retry_after: response.retry_after,
+                    retry_hint: response.retry_hint,
+                });
+            }
+            Ok(response)
         }
-        tracing::info!(
-            platform = body.platform.as_deref().unwrap_or("unspecified"),
-            operation =
-                arkret_wire::ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1,
-            request_id = response.request_id.as_deref(),
-            "Arkret push device registered (prebuilt body)"
-        );
-
-        Ok(response)
+        .await;
+        record_outcome("register", start, &result);
+        result
     }
 
     /// Symmetric counterpart of
@@ -146,16 +144,38 @@ impl ArkretPushClient {
         &self,
         body: &ChimePushUnregisterDeviceRequest,
     ) -> Result<ArkretHttpResponse<PushUnregisterDeviceResponseBody>, PushRegistrationError> {
-        if self
-            .session_grant
-            .as_ref()
-            .is_none_or(|grant| grant.expose().trim().is_empty())
-        {
-            return Err(PushRegistrationError::MissingField("session_grant"));
-        }
-        let sdk_body = body.to_sdk_request()?;
-        let response = self.post_json(UNREGISTER_DEVICE_PATH, &sdk_body).await?;
+        let start = web_time::Instant::now();
+        let result = async {
+            if self
+                .session_grant
+                .as_ref()
+                .is_none_or(|grant| grant.expose().trim().is_empty())
+            {
+                return Err(PushRegistrationError::MissingField("session_grant"));
+            }
+            let sdk_body = body.to_sdk_request()?;
+            let response = self.post_json(UNREGISTER_DEVICE_PATH, &sdk_body).await?;
 
-        Ok(response)
+            Ok(response)
+        }
+        .await;
+        record_outcome("unregister", start, &result);
+        result
+    }
+}
+
+/// Only bounded labels and elapsed time. Never record provider values, response
+/// text, station URLs, request IDs or the request/response bodies.
+fn record_outcome<T>(
+    operation: &'static str,
+    start: web_time::Instant,
+    result: &Result<T, PushRegistrationError>,
+) {
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    match result {
+        Ok(_) => tracing::info!(target: "chime::push", operation, elapsed_ms, outcome = "success"),
+        Err(error) => {
+            tracing::warn!(target: "chime::push", operation, elapsed_ms, outcome = "failure", kind = ?error.kind())
+        }
     }
 }

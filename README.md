@@ -263,11 +263,20 @@ into the signed-in account's Arkret Station.
 
 ### Observability
 
-`chime` emits `tracing` events with the target prefix `chime`:
+Each completed registration or revocation emits one `chime::push` event.
+Aggregate by operation, outcome and failure kind. Measure duration with
+`elapsed_ms`. Request identifiers, URLs, token data and provider messages
+are excluded.
 
 ```text
-INFO  chime::push::client  Arkret push device registered (prebuilt body)  platform=android operation=ak.edge.push.device_registration.command.register.v1 request_id=ak:request:01904100-0000-7000-8000-000000000001
+INFO chime::push operation="register" outcome="success" elapsed_ms=84
+WARN chime::push operation="unregister" outcome="failure" kind=NetworkTimeout elapsed_ms=5000
 ```
+
+Run `cargo bench --locked --bench notification` for 18 combinations of rule
+count, body length and keyword count. Each row reports the median of nine
+batches after validation and warmup. The last keyword of the final rule
+matches. Parsing and request construction are outside the timed region.
 
 Subscribe with any `tracing-subscriber` layer; Sentry / OpenTelemetry
 exporters work without further glue.

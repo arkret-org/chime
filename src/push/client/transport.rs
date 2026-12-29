@@ -128,14 +128,8 @@ impl Metadata {
 pub(super) fn native_http_builder() -> reqwest::ClientBuilder {
     // A proof is bound to this Station URL. Reject redirects instead of
     // forwarding the grant or proof to another destination.
-    reqwest::Client::builder()
-        .no_proxy()
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .no_zstd()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
+    use arkret_egress_reqwest::{direct_single_attempt, preserve_content_encoding};
+    preserve_content_encoding(direct_single_attempt(reqwest::Client::builder()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
