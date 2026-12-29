@@ -61,7 +61,7 @@ proptest! {
         let config = PushDeviceConfig {
             account_id: Some(arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(), arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap())),
             device_id: &device_id,
-            credential: chime::PlatformPushCredential { token: &push_key, platform: platform },
+            credential: chime::PlatformPushCredential { token: &push_key, platform },
             app_id: Some(&app_id),
             domestic_app_id: None,
             visible_notification_opt_in: false,
@@ -69,8 +69,8 @@ proptest! {
         };
 
         let request = build_register_device_request(&config, &binding, &prefs).expect("legal registration input");
-        prop_assert_eq!(request.device_id, device_id);
-        prop_assert_eq!(request.push_key, push_key);
+        prop_assert_eq!(request.device_id.as_str(), device_id);
+        prop_assert_eq!(request.push_key(), push_key);
         prop_assert_eq!(request.platform.as_deref(), platform.map(PushPlatform::as_str));
         prop_assert_eq!(request.push_gateway, binding.push_gateway);
 

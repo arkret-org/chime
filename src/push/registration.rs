@@ -10,6 +10,14 @@ use super::wire::{
 };
 use crate::{GatewayBinding, PushPreferences};
 
+fn parse_device_id(value: &str) -> Result<arkret_wire::DeviceId, PushRegistrationError> {
+    require_non_empty("device_id", value)?;
+    arkret_wire::DeviceId::new(value).map_err(|error| PushRegistrationError::InvalidField {
+        field: "device_id",
+        reason: error.to_string(),
+    })
+}
+
 /// Build the Arkret register-device request body from app configuration,
 /// the target gateway binding, and stored push preferences.
 ///
@@ -49,7 +57,7 @@ use crate::{GatewayBinding, PushPreferences};
 ///
 /// let request = build_register_device_request(&config, &binding, &prefs).unwrap();
 /// assert_eq!(
-///     request.device_id,
+///     request.device_id.as_str(),
 ///     "ak:device:01904100-0000-7000-8000-000000000004"
 /// );
 /// ```
@@ -58,7 +66,15 @@ pub fn build_register_device_request(
     binding: &GatewayBinding,
     prefs: &PushPreferences,
 ) -> Result<ChimePushRegisterDeviceRequest, PushRegistrationError> {
-    require_non_empty("device_id", config.device_id)?;
+    let device_id = parse_device_id(config.device_id)?;
+    let request_id = config
+        .request_id
+        .map(arkret_wire::RequestId::new)
+        .transpose()
+        .map_err(|error| PushRegistrationError::InvalidField {
+            field: "request_id",
+            reason: error.to_string(),
+        })?;
     let push_key = config.credential.token;
     require_non_empty("push_key", push_key)?;
     validate_push_gateway_url(
@@ -79,14 +95,14 @@ pub fn build_register_device_request(
 
     Ok(ChimePushRegisterDeviceRequest {
         account_id: config.account_id.clone(),
-        device_id: config.device_id.to_owned(),
+        device_id,
         push_gateway: binding.push_gateway.clone(),
-        push_key: push_key.to_owned(),
+        push_key: zeroize::Zeroizing::new(push_key.to_owned()),
         platform: platform.map(|value| value.as_str().to_owned()),
         app_id: app_id.map(str::to_owned),
         visible_notification_opt_in: Some(config.visible_notification_opt_in),
-        request_id: config.request_id.map(str::to_owned),
-        ..Default::default()
+        request_id,
+        event: None,
     })
 }
 
@@ -97,7 +113,7 @@ pub fn build_unregister_device_request(
     device_id: &str,
     push_registration_handle: &str,
 ) -> Result<ChimePushUnregisterDeviceRequest, PushRegistrationError> {
-    require_non_empty("device_id", device_id)?;
+    let device_id = parse_device_id(device_id)?;
     let push_registration_handle = arkret_push::PushRegistrationId::new(push_registration_handle)
         .map_err(|reason| PushRegistrationError::InvalidField {
         field: "push_registration_handle",
@@ -105,7 +121,7 @@ pub fn build_unregister_device_request(
     })?;
     Ok(ChimePushUnregisterDeviceRequest {
         account_id: account_id.clone(),
-        device_id: device_id.to_owned(),
+        device_id,
         push_registration_handle,
         event: None,
     })
@@ -162,15 +178,18 @@ mod tests {
             Some("ak:did_core:web:alice.example")
         );
         assert_eq!(
-            request.device_id,
+            request.device_id.as_str(),
             "ak:device:01904100-0000-7000-8000-000000000004"
         );
         assert_eq!(request.push_gateway, BUGLE_PUSH_GATEWAY_URL);
-        assert_eq!(request.push_key, "fcm:very-secret-token");
+        assert_eq!(request.push_key(), "fcm:very-secret-token");
         assert_eq!(request.platform.as_deref(), Some("android"));
         assert_eq!(request.app_id.as_deref(), Some("app.example.android.cn"));
         assert_eq!(
-            request.request_id.as_deref(),
+            request
+                .request_id
+                .as_ref()
+                .map(arkret_wire::RequestId::as_str),
             Some("ak:request:01904100-0000-7000-8000-000000000050")
         );
     }
@@ -186,7 +205,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&request.account_id, account);
-        assert_eq!(request.device_id, config.device_id);
+        assert_eq!(request.device_id.as_str(), config.device_id);
         assert_eq!(
             request.intent().push_registration_handle.as_str(),
             "registration-test-00000001"
@@ -295,11 +314,31 @@ mod tests {
             visible.intent().unwrap().visible_notification_opt_in,
             Some(true)
         );
-        let persisted = serde_json::to_string(&visible).unwrap();
-        let restored: ChimePushRegisterDeviceRequest = serde_json::from_str(&persisted).unwrap();
-        assert_eq!(
-            restored.intent().unwrap().visible_notification_opt_in,
-            Some(true)
+        assert_ne!(
+            blind.registration_intent_digest().unwrap(),
+            visible.registration_intent_digest().unwrap()
         );
+    }
+
+    #[test]
+    fn malformed_ids_fail_before_signing() {
+        let mut device = config(None);
+        let binding = binding(PushGatewayType::Standard, BUGLE_PUSH_GATEWAY_URL);
+        device.request_id = Some("bad");
+        assert!(matches!(
+            build_register_device_request(&device, &binding, &enabled_prefs()),
+            Err(PushRegistrationError::InvalidField {
+                field: "request_id",
+                ..
+            })
+        ));
+        device.device_id = "bad";
+        assert!(matches!(
+            build_register_device_request(&device, &binding, &enabled_prefs()),
+            Err(PushRegistrationError::InvalidField {
+                field: "device_id",
+                ..
+            })
+        ));
     }
 }

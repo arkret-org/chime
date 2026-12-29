@@ -1,23 +1,10 @@
 //! URL construction, validation, and redaction helpers.
 
 use std::fmt::Write as _;
-use std::net::IpAddr;
 
 use url::Url;
 
 use super::errors::PushRegistrationError;
-
-/// Builds a normalized Arkret API URL.
-///
-/// `station_base_url` may be either an origin (`https://station.example`) or a
-/// negative-space root (`https://station.example/_arkret`). Arkret paths are
-/// absolute under the `/_arkret/` root and carry no version segment.
-#[cfg(feature = "http")]
-fn arkret_api_url(station_base_url: &str, path: &str) -> String {
-    let base = station_base_url.trim_end_matches('/');
-    let origin = base.strip_suffix("/_arkret").unwrap_or(base);
-    format!("{origin}{path}")
-}
 
 fn reject_credentials_and_secret_params<F>(
     url: &Url,
@@ -61,6 +48,12 @@ pub fn validate_push_gateway_url(
         reason: "embedded credentials are not allowed".to_owned(),
     })?;
 
+    if url.fragment().is_some() {
+        return Err(PushRegistrationError::InvalidPushGatewayUrl {
+            url: value.to_owned(),
+            reason: "gateway URL must not contain a fragment".into(),
+        });
+    }
     match url.scheme() {
         "https" => Ok(()),
         "http" if allow_insecure_loopback && is_loopback_url(&url) => Ok(()),
@@ -164,51 +157,23 @@ pub fn redact_push_key(value: &str) -> String {
 pub(super) fn try_station_api_url(
     station_base_url: &str,
     path: &str,
-) -> Result<String, PushRegistrationError> {
-    validate_station_base_url(station_base_url)?;
-    Ok(arkret_api_url(station_base_url, path))
-}
-
-#[cfg(feature = "http")]
-fn validate_station_base_url(value: &str) -> Result<(), PushRegistrationError> {
-    require_non_empty("station_base_url", value)?;
-
-    let url = Url::parse(value).map_err(|error| PushRegistrationError::InvalidPushGatewayUrl {
-        url: value.to_owned(),
-        reason: error.to_string(),
-    })?;
-
-    reject_credentials_and_secret_params(&url, || PushRegistrationError::InvalidPushGatewayUrl {
-        url: value.to_owned(),
-        reason: "embedded credentials are not allowed".to_owned(),
-    })?;
-
-    if url.query().is_some() {
-        return Err(PushRegistrationError::InvalidPushGatewayUrl {
-            url: value.to_owned(),
-            reason: "Station base URL must not contain a query string".to_owned(),
-        });
+) -> Result<Url, PushRegistrationError> {
+    let invalid = || PushRegistrationError::InvalidField {
+        field: "station_base_url",
+        reason: "expected a secure Station origin or its /_arkret root".into(),
+    };
+    let mut url = Url::parse(station_base_url).map_err(|_| invalid())?;
+    if !(url.scheme() == "https" || url.scheme() == "http" && is_loopback_url(&url))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "/" | "/_arkret" | "/_arkret/")
+    {
+        return Err(invalid());
     }
-
-    if url.fragment().is_some() {
-        return Err(PushRegistrationError::InvalidPushGatewayUrl {
-            url: value.to_owned(),
-            reason: "Station base URL must not contain a fragment".to_owned(),
-        });
-    }
-
-    match url.scheme() {
-        "https" => Ok(()),
-        "http" if is_loopback_url(&url) => Ok(()),
-        "http" => Err(PushRegistrationError::InvalidPushGatewayUrl {
-            url: value.to_owned(),
-            reason: "plain HTTP Station URLs are only allowed for loopback development".to_owned(),
-        }),
-        scheme => Err(PushRegistrationError::InvalidPushGatewayUrl {
-            url: value.to_owned(),
-            reason: format!("unsupported URL scheme `{scheme}`"),
-        }),
-    }
+    url.set_path(path);
+    Ok(url)
 }
 
 fn webpush_allowlist_entry_matches(endpoint: &Url, entry: &str) -> bool {
@@ -252,6 +217,7 @@ fn url_origin(url: &Url) -> Option<String> {
 pub(super) fn redact_url(value: &str) -> String {
     match Url::parse(value) {
         Ok(mut url) => {
+            url.set_fragment(None);
             let _ = url.set_username("");
             let _ = url.set_password(None);
             if url.query().is_some() {
@@ -282,13 +248,11 @@ fn is_forbidden_secret_query_param(name: &str) -> bool {
 }
 
 fn is_loopback_url(url: &Url) -> bool {
-    match url.host_str() {
-        Some("localhost") => true,
-        Some(host) => host
-            .parse::<IpAddr>()
-            .map(|addr| addr.is_loopback())
-            .unwrap_or(false),
-        None => false,
+    match url.host() {
+        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
+        Some(url::Host::Ipv6(addr)) => addr.is_loopback(),
+        _ => false,
     }
 }
 
@@ -340,11 +304,15 @@ mod tests {
         use crate::push::REGISTER_DEVICE_PATH;
 
         assert_eq!(
-            arkret_api_url("https://server.example", REGISTER_DEVICE_PATH),
+            try_station_api_url("https://server.example", REGISTER_DEVICE_PATH)
+                .unwrap()
+                .as_str(),
             "https://server.example/_arkret/edge/push/device-registrations/register"
         );
         assert_eq!(
-            arkret_api_url("https://server.example/_arkret", REGISTER_DEVICE_PATH),
+            try_station_api_url("https://server.example/_arkret", REGISTER_DEVICE_PATH)
+                .unwrap()
+                .as_str(),
             "https://server.example/_arkret/edge/push/device-registrations/register"
         );
     }
@@ -382,5 +350,21 @@ mod tests {
     fn allows_loopback_http_push_gateway_when_enabled() {
         validate_push_gateway_url("http://127.0.0.1:8080/_arkret/edge/push/notify", true).unwrap();
         validate_push_gateway_url("http://localhost:8080/_arkret/edge/push/notify", true).unwrap();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+proptest::proptest! {
+    #[test]
+    fn redact_secrets_in_credentials_query_fragment_and_provider_tokens(value in ".{0,100}") {
+        let secret = format!("private-marker-{value}");
+        let mut url = Url::parse("https://host.example/").unwrap();
+        url.set_password(Some(&secret)).unwrap();
+        url.query_pairs_mut().append_pair("token",&secret);
+        url.set_fragment(Some(&secret));
+        proptest::prop_assert!(!redact_url(url.as_str()).contains("private-marker"));
+        proptest::prop_assert!(!redact_push_key(&secret).contains("private-marker"));
+        let gateway = format!("https://host.example/#{value}");
+        proptest::prop_assert!(validate_push_gateway_url(&gateway,false).is_err());
     }
 }

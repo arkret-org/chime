@@ -37,7 +37,11 @@ When you report, please include:
   output, or error messages.
 - Only the account Station receives the device session grant and DPoP proof.
   The gateway URL is registration data. The host must never send account
-  credentials to the gateway.
+  credentials to the gateway. Only an origin or its /_arkret root is accepted.
+  The host must authenticate the Station origin. Path validation cannot identify its owner.
+  Native requests bypass environment proxies. Neither transport follows redirects.
+  For cross-origin Fetch, expose X-Arkret-Request-Id, Retry-After and Content-Encoding
+  to the browser. The Station must never compress these responses.
 - A visible notification requires explicit installation consent and an
   authorized delivery policy. A failed blind wakeup cannot grant that consent.
 

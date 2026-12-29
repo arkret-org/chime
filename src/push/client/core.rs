@@ -8,7 +8,7 @@ use super::super::urls::redact_url;
 use super::super::wire::{ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest};
 use super::super::{REGISTER_DEVICE_PATH, SDK_USER_AGENT, UNREGISTER_DEVICE_PATH};
 use super::secret::SecretString;
-use super::transport::{ArkretHttpResponse, default_http_client};
+use super::transport::ArkretHttpResponse;
 
 type ProofResult = Result<String, PushRegistrationError>;
 #[cfg(target_arch = "wasm32")]
@@ -24,11 +24,12 @@ type ProofSigner =
 
 #[derive(Clone)]
 pub struct ArkretPushClient {
-    pub(super) http: reqwest::Client,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) http: Option<reqwest::Client>,
     pub(super) station_base_url: String,
     pub(super) session_grant: Option<SecretString>,
     pub(super) proof_signer: Option<ProofSigner>,
-    pub(super) timeout: Option<Duration>,
+    pub(super) timeout: Duration,
     pub(super) user_agent: String,
 }
 
@@ -56,10 +57,11 @@ impl ArkretPushClient {
     /// material across the Station boundary and is outside the client API.
     pub fn new(station_base_url: impl Into<String>) -> Self {
         Self {
-            http: default_http_client(),
+            #[cfg(not(target_arch = "wasm32"))]
+            http: super::transport::native_http_builder().build().ok(),
             station_base_url: station_base_url.into(),
             session_grant: None,
-            timeout: Some(Duration::from_secs(15)),
+            timeout: Duration::from_secs(15),
             user_agent: SDK_USER_AGENT.to_owned(),
             proof_signer: None,
         }
@@ -89,7 +91,7 @@ impl ArkretPushClient {
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
+        self.timeout = timeout;
         self
     }
 
@@ -118,10 +120,12 @@ impl ArkretPushClient {
         if response.body.accepted_event_id != sdk_body.event.event_id
             || Some(response.body.revision) != sdk_body.expected_response_revision().ok()
         {
-            return Err(PushRegistrationError::InvalidField {
-                field: "accepted_event_id",
-                reason: "registration result does not identify the signed route and revision"
-                    .into(),
+            return Err(PushRegistrationError::InvalidResponse {
+                status: 200,
+                expected_status: 200,
+                request_id: response.request_id,
+                retry_after: response.retry_after,
+                retry_hint: response.retry_hint,
             });
         }
         tracing::info!(

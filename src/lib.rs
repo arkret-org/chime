@@ -19,7 +19,7 @@
 //!
 //! ## Features
 //!
-//! - `http` - enables `ArkretPushClient`, a small reqwest-based helper for `POST
+//! - `http` - enables `ArkretPushClient`, a native and browser helper for `POST
 //!   /_arkret/edge/push/device-registrations/register` and `POST
 //!   /_arkret/edge/push/device-registrations/unregister`.
 
@@ -42,7 +42,7 @@ pub use wakeup::{WakeupCoordinator, WakeupPlan, validate_blind_wakeup_payload};
 mod state;
 
 pub use arkret_push::{
-    DndDocument, DndPeriod, DndSchedule, DndSettings, PushCondition, PushRule,
+    DndDocument, DndPeriod, DndSchedule, DndSettings, PushCondition, PushRule, PushRuleAction,
     PushRulesConfiguration,
 };
 pub use gateway_binding::GatewayBinding;
@@ -56,8 +56,9 @@ pub use push::{
 };
 pub use rules::{
     DND_TZDB_VERSION, DisclosedMemberCount, DndSettingsRejection, NotificationDecision,
-    NotificationEvalContext, NotificationSound, PushRulesRejection, apply_dnd_update,
-    evaluate_notification, parse_dnd_settings, parse_push_rules, parse_push_rules_for_buckets,
+    NotificationEvalContext, NotificationEvaluator, NotificationSound, PushRulesRejection,
+    apply_dnd_update, evaluate_notification, parse_dnd_settings, parse_push_rules,
+    parse_push_rules_for_buckets,
 };
 pub use state::{PushRegistrationState, build_registration_state, hash_push_key};
 

@@ -1,4 +1,6 @@
-use super::dnd::apply_dnd;
+use std::cell::OnceCell;
+
+use super::dnd::{CompiledDnd, apply_dnd};
 use super::*;
 
 pub fn evaluate_notification(
@@ -6,28 +8,29 @@ pub fn evaluate_notification(
     dnd: Option<&DndSettings>,
     ctx: &NotificationEvalContext,
 ) -> NotificationDecision {
-    // Only a mute vetoes an explicit client rule. All other watch levels
-    // supply context for watch_state and the built-in policy.
-    if effective_watch_level(ctx) == Some(WatchLevel::Muted) {
-        let mut decision = NotificationDecision::dont_notify("watch muted");
-        decision.watch_suppressed = true;
-        decision.muted_short_circuit = true;
-        return decision;
-    }
-    let decision = match rules {
-        Some(config) => evaluate_rule_chain(config, ctx),
-        None => evaluate_default_watch(ctx).unwrap_or_else(|| default_decision(ctx)),
-    };
-    apply_dnd(decision, dnd, ctx)
+    NotificationEvaluator::default().evaluate(rules, dnd, ctx)
 }
 
-fn evaluate_rule_chain(
-    config: &PushRulesConfiguration,
-    ctx: &NotificationEvalContext,
-) -> NotificationDecision {
-    for rule in config.rules.iter().filter(|rule| rule.enabled) {
-        if rule.evaluation_locus != "client" {
-            continue;
+/// Reuse across a stream of events for one account. Never retains message text.
+#[derive(Default)]
+pub struct NotificationEvaluator {
+    dnd: Option<CompiledDnd>,
+}
+
+impl NotificationEvaluator {
+    pub fn evaluate(
+        &mut self,
+        rules: Option<&PushRulesConfiguration>,
+        dnd: Option<&DndSettings>,
+        ctx: &NotificationEvalContext,
+    ) -> NotificationDecision {
+        // Only a mute vetoes an explicit client rule. All other watch levels
+        // supply context for watch_state and the built-in policy.
+        if effective_watch_level(ctx) == Some(WatchLevel::Muted) {
+            let mut decision = NotificationDecision::dont_notify("watch muted");
+            decision.watch_suppressed = true;
+            decision.muted_short_circuit = true;
+            return decision;
         }
         // Push notifications section 4.5 requires the full ordered chain after local decryption.
         // No rule has won yet, even when its envelope fields are available.
@@ -38,10 +41,44 @@ fn evaluate_rule_chain(
             decision.blind_wakeup_required = true;
             return decision;
         }
+        let decision = match rules {
+            Some(config) => evaluate_rule_chain(config, ctx),
+            None => evaluate_default_watch(ctx).unwrap_or_else(|| default_decision(ctx)),
+        };
+        if !decision.should_notify {
+            return decision;
+        }
+        let Some(dnd) = dnd else {
+            self.dnd = None;
+            return decision;
+        };
+        if self
+            .dnd
+            .as_ref()
+            .is_none_or(|cached| cached.settings != *dnd)
+        {
+            self.dnd = CompiledDnd::new(dnd.clone()).ok();
+        }
+        match self.dnd.as_ref() {
+            Some(compiled) => apply_dnd(decision, compiled, ctx),
+            None => NotificationDecision::dont_notify("invalid dnd schedule"),
+        }
+    }
+}
+
+fn evaluate_rule_chain(
+    config: &PushRulesConfiguration,
+    ctx: &NotificationEvalContext,
+) -> NotificationDecision {
+    let folded_body = OnceCell::new();
+    for rule in config.rules.iter().filter(|rule| rule.enabled) {
+        if rule.evaluation_locus != "client" {
+            continue;
+        }
         if rule
             .conditions
             .iter()
-            .all(|condition| condition_matches(condition, ctx))
+            .all(|condition| condition_matches(condition, ctx, &folded_body))
         {
             return decision_from_actions(
                 rule.actions.clone(),
@@ -64,7 +101,7 @@ fn default_decision(ctx: &NotificationEvalContext) -> NotificationDecision {
 fn decision_from_actions(
     actions: Vec<PushRuleAction>,
     matched_rule_key: Option<String>,
-    reason: impl Into<String>,
+    reason: &'static str,
 ) -> NotificationDecision {
     let dont_notify = actions.contains(&PushRuleAction::DontNotify);
     let notify = actions.contains(&PushRuleAction::Notify) && !dont_notify;
@@ -82,16 +119,13 @@ fn decision_from_actions(
         highlight: notify && actions.contains(&PushRuleAction::Highlight),
         sound,
         matched_rule_key,
-        actions: actions
-            .into_iter()
-            .map(|action| action.as_str().to_owned())
-            .collect(),
+        actions,
         muted_short_circuit: false,
         watch_suppressed: false,
         dnd_suppressed: false,
         unresolved_client_evaluation: false,
         blind_wakeup_required: false,
-        reason: reason.into(),
+        reason,
     }
 }
 
@@ -99,7 +133,12 @@ fn effective_watch_level(ctx: &NotificationEvalContext) -> Option<WatchLevel> {
     if ctx.is_sidecar {
         return None;
     }
-    ctx.watch_level.or(ctx.realm_watch_level)
+    match ctx.watch_level.or(ctx.realm_watch_level) {
+        None | Some(WatchLevel::MentionsOnly) if ctx.assigned_to_actor || ctx.schedule_target => {
+            Some(WatchLevel::Participating)
+        }
+        level => level,
+    }
 }
 
 fn evaluate_default_watch(ctx: &NotificationEvalContext) -> Option<NotificationDecision> {
@@ -135,13 +174,20 @@ pub(super) fn directed_event(ctx: &NotificationEvalContext) -> bool {
     ctx.mentions_actor.unwrap_or(false) || ctx.assigned_to_actor || ctx.schedule_target
 }
 
-fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -> bool {
+fn condition_matches(
+    condition: &PushCondition,
+    ctx: &NotificationEvalContext,
+    folded_body: &OnceCell<String>,
+) -> bool {
     match condition {
         PushCondition::FieldMatch { field, pattern } if field == "actor_id" => ctx
             .sender_actor_id
             .as_ref()
             .and_then(|actor| actor.canonical_key().ok())
             .is_some_and(|key| glob_match(pattern, &key)),
+        PushCondition::FieldMatch { field, pattern } if field == "strand_track" => {
+            matches_track(ctx, pattern)
+        }
         PushCondition::FieldMatch { field, pattern } => {
             context_field(ctx, field).is_some_and(|value| glob_match(pattern, value))
         }
@@ -150,10 +196,12 @@ fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -
                 ctx.event_kind.as_str(),
                 arkret_wire::event_kind_str::MESSAGE_CREATE
                     | arkret_wire::event_kind_str::MESSAGE_REVISE
-            ) && ctx
-                .body
-                .as_deref()
-                .is_some_and(|body| arkret_push::contains_keyword(body, keywords))
+            ) && ctx.body.as_deref().is_some_and(|body| {
+                arkret_push::contains_folded_keyword(
+                    folded_body.get_or_init(|| arkret_push::fold_keyword(body)),
+                    keywords,
+                )
+            })
         }
         PushCondition::MentionsActor {} => ctx.mentions_actor == Some(true),
         PushCondition::IsDirectMessage {} => ctx.is_direct_message == Some(true),
@@ -165,13 +213,19 @@ fn condition_matches(condition: &PushCondition, ctx: &NotificationEvalContext) -
                 }
             })
         }
-        PushCondition::StrandTrack { pattern } => {
-            context_field(ctx, "strand_track").is_some_and(|track| glob_match(pattern, track))
-        }
+        PushCondition::StrandTrack { pattern } => matches_track(ctx, pattern),
         PushCondition::WatchState { pattern } => {
             effective_watch_level(ctx).is_some_and(|level| pattern.matches(level.as_wire()))
         }
     }
+}
+
+fn matches_track(ctx: &NotificationEvalContext, pattern: &str) -> bool {
+    !ctx.is_sidecar
+        && ctx
+            .strand_tracks
+            .iter()
+            .any(|track| glob_match(pattern, track))
 }
 
 fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'a str> {
@@ -180,11 +234,10 @@ fn context_field<'a>(ctx: &'a NotificationEvalContext, field: &str) -> Option<&'
             Some(ScopeRef::Realm { realm_id }) => Some(realm_id.as_str()),
             _ => None,
         },
-        "strand_track" | "strand_id" if ctx.is_sidecar => None,
+        "strand_id" if ctx.is_sidecar => None,
         "kind" => Some(ctx.event_kind.as_str()),
         "notification_kind" => Some(ctx.notification_kind.as_str()),
         "strand_id" => ctx.strand_id.as_ref().map(StrandId::as_str),
-        "strand_track" => ctx.strand_track.as_deref(),
         "priority" => ctx.priority.as_deref(),
         "watch_state" => effective_watch_level(ctx).map(WatchLevel::as_wire),
         _ => None,

@@ -1,13 +1,5 @@
 //! Wire DTOs for `ak.edge.push.device_registration.command.register.v1` /
 //! `ak.edge.push.device_registration.command.unregister.v1`.
-//!
-//! ## Stability
-//!
-//! chime is in its v1 development phase: the wire shape may change
-//! aggressively, with no compatibility guarantee for persisted data.
-//! Use `..Default::default()` when building these types in external
-//! crates so field additions stay source-compatible.
-
 use std::fmt;
 
 use arkret_wire::AccountId;
@@ -102,45 +94,27 @@ impl fmt::Debug for PushDeviceConfig<'_> {
     }
 }
 
-/// Internal builder/config for a `register-device` call.
+/// Ephemeral registration inputs. Persist only the signed event, request ID
+/// and intent digest. Reacquire the provider token before replay.
 ///
-/// **This is NOT a wire body.** The canonical `register-device` request
-/// body is [`arkret_push::PushRegisterDeviceRequestBody`] and is the only thing
-/// ever serialized onto the wire. The registration intent ID travels in the body.
-/// `Serialize`/`Deserialize` derives exist only so hosts can persist a
-/// pending request body; the resulting JSON is private SDK state, **never**
-/// a notify/register wire body. Always route through
-/// [`Self::to_sdk_request`] before POSTing. `account_id` is local ownership
-/// metadata only and is never sent in a body or header to the Station.
-///
-/// Stability: v1 development phase; the shape may change aggressively.
-/// Build via `ChimePushRegisterDeviceRequest { ..Default::default() }`
-/// from external crates so field additions stay source-compatible.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+/// ```compile_fail
+/// fn persist(request: &chime::ChimePushRegisterDeviceRequest) {
+///     serde_json::to_string(request).unwrap();
+/// }
+/// ```
+#[derive(Clone)]
 #[non_exhaustive]
-#[serde(deny_unknown_fields)]
 pub struct ChimePushRegisterDeviceRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<arkret_wire::Event>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
-    /// Local holder check only. The wire device identity is in the signed event.
-    pub device_id: String,
+    pub device_id: arkret_wire::DeviceId,
     pub push_gateway: String,
-    pub push_key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) push_key: zeroize::Zeroizing<String>,
     pub platform: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
     /// Omission and an explicit false bind different registration intents.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "arkret_canonical::serde_helpers::deserialize_non_null_optional"
-    )]
     pub visible_notification_opt_in: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<String>,
+    pub request_id: Option<arkret_wire::RequestId>,
 }
 
 impl fmt::Debug for ChimePushRegisterDeviceRequest {
@@ -162,19 +136,19 @@ impl fmt::Debug for ChimePushRegisterDeviceRequest {
 }
 
 impl ChimePushRegisterDeviceRequest {
+    /// Borrow only for credential validation or a redacted local snapshot.
+    pub fn push_key(&self) -> &str {
+        &self.push_key
+    }
+
     pub fn intent(&self) -> Result<arkret_push::PushRegisterDeviceIntent, PushRegistrationError> {
         Ok(arkret_push::PushRegisterDeviceIntent {
-            request_id: arkret_wire::RequestId::new(
-                self.request_id
-                    .clone()
-                    .ok_or(PushRegistrationError::MissingField("request_id"))?,
-            )
-            .map_err(|error| PushRegistrationError::InvalidField {
-                field: "request_id",
-                reason: error.to_string(),
-            })?,
+            request_id: self
+                .request_id
+                .clone()
+                .ok_or(PushRegistrationError::MissingField("request_id"))?,
             push_gateway_url: self.push_gateway.clone(),
-            push_key: arkret_push::PushKey::new(self.push_key.clone()).map_err(|error| {
+            push_key: arkret_push::PushKey::new(self.push_key().to_owned()).map_err(|error| {
                 PushRegistrationError::InvalidField {
                     field: "push_key",
                     reason: error.to_string(),
@@ -234,7 +208,7 @@ pub struct ChimePushUnregisterDeviceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<arkret_wire::Event>,
     pub account_id: AccountId,
-    pub device_id: String,
+    pub device_id: arkret_wire::DeviceId,
     pub push_registration_handle: arkret_push::PushRegistrationId,
 }
 

@@ -20,8 +20,9 @@ Arkret push notification gateway types, preferences, and device registration hel
 
 ## Registration retries and local notification rules
 
-Persist the registration intent and reuse its `request_id` when retrying the same
-operation. Unregister with the original `push_registration_handle`. Success returns HTTP
+Persist only the request ID, signed event and registration intent digest.
+Reacquire the provider token and verify the digest before reusing a request ID.
+Reuse one `ArkretPushClient` per Station session across gateway bindings. Unregister with the original `push_registration_handle`. Success returns HTTP
 204 with no response body. Neither operation sends an idempotency header.
 
 After decrypting a message, set `mentions_actor` from the verified content and
@@ -60,7 +61,7 @@ and `PushGatewayType::Bugle` prefer `domestic_app_id` for Android.
 | Feature | Description |
 | --- | --- |
 | _(default)_ | Core types, JSON serialization helpers, and Arkret register/unregister request builders. No network dependencies. |
-| `http` | Adds `ArkretPushClient`, a small `reqwest` helper for calling the signed-in account's Station at `POST /_arkret/edge/push/device-registrations/register` and `POST /_arkret/edge/push/device-registrations/unregister`. |
+| `http` | Adds `ArkretPushClient`, a native reqwest and browser Fetch helper for calling the signed-in account's Station at `POST /_arkret/edge/push/device-registrations/register` and `POST /_arkret/edge/push/device-registrations/unregister`. |
 
 > **Server-side `ak.edge.push.command.notify.v1` wire types are not part of
 > this crate.** chime is a client SDK: it builds register/unregister
@@ -150,7 +151,7 @@ let prefs = PushPreferences {
 
 let request = build_register_device_request(&config, &binding, &prefs).unwrap();
 assert_eq!(
-    request.device_id,
+    request.device_id.as_str(),
     "ak:device:01904100-0000-7000-8000-000000000004"
 );
 ```
@@ -204,7 +205,7 @@ Production notes:
 - Each binding's `push_gateway` must be HTTPS unless `allow_insecure_loopback_push_gateway` is enabled for localhost development.
 - WebPush registrations can set `webpush_endpoint_allowlist` to restrict accepted endpoint origins or host patterns before a browser endpoint is sent to the service.
 - `push_key` is redacted in debug output and logs; callers should still store it as a secret.
-- `ArkretPushClient` sends one request per call. Hosts retain the same registration request ID or installation ID across retries and use `PushRegistrationError::retry_after_duration()` to honor `Retry-After`.
+- `ArkretPushClient` sends one request per call. Check `retry_hint()` before scheduling retries. A malformed hint stops automatic retries. Use `retry_after_duration()` to obtain a validated delay.
 
 ### Local registration state
 
@@ -248,7 +249,8 @@ into the signed-in account's Arkret Station.
   ID from the corresponding registration response.
 - **Retries.** The client does not retry (one attempt per call); hosts that need retries wrap calls in their own
   retry loop built on `arkret_retry::RetryPolicy`, honoring `Retry-After`
-  via `PushRegistrationError::retry_after_duration()`.
+  via `PushRegistrationError::retry_hint()`. Treat malformed hints as terminal.
+  A transient category alone does not authorize replay.
 - **Token storage.** Persist `PushRegistrationState` in an OS
   keychain, encrypted app storage, or another locally protected store.
   Never log raw `push_key`; the crate redacts it in `Debug` impls and

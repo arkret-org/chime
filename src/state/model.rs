@@ -100,12 +100,12 @@ pub fn build_registration_state(
         account_id: request.account_id.clone(),
         revision: response.revision,
         push_registration_handle: Some(response.push_registration_handle.clone().into()),
-        device_id: request.device_id.clone(),
+        device_id: request.device_id.to_string(),
         platform: request.platform.clone(),
         app_id: request.app_id.clone(),
         push_gateway: request.push_gateway.clone(),
-        push_key_hash: hash_push_key(&request.push_key),
-        push_key_preview: redact_push_key(&request.push_key),
+        push_key_hash: hash_push_key(request.push_key()),
+        push_key_preview: redact_push_key(request.push_key()),
         registered_at: registered_at.map(str::to_owned),
         expires_at: response
             .expires_at
@@ -170,7 +170,7 @@ mod tests {
             Some("registration-test-new-00001")
         );
         assert_eq!(state.push_key_preview, "fcm:<redacted,len=9>");
-        assert!(!state.push_key_hash.contains("new-token"));
+        assert!(!serde_json::to_string(&state).unwrap().contains("new-token"));
         assert_eq!(
             state.last_success_at.as_deref(),
             Some("2026-04-29T00:00:00.000Z")
@@ -189,9 +189,5 @@ mod tests {
         assert_eq!(wire, serde_json::to_value(other.intent().unwrap()).unwrap());
         assert!(wire.get("account_id").is_none());
         assert!(wire.get("principal_id").is_none());
-        let mut persisted = serde_json::to_value(&request).unwrap();
-        assert!(persisted["account_id"].is_object());
-        persisted["principal_id"] = serde_json::json!("ak:did_core:web:alice.example");
-        assert!(serde_json::from_value::<ChimePushRegisterDeviceRequest>(persisted).is_err());
     }
 }

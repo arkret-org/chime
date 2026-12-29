@@ -1,4 +1,4 @@
-use super::dnd::{dnd_active, schedule_minute_at};
+use super::dnd::CompiledDnd;
 use super::evaluation::glob_match;
 use super::*;
 
@@ -18,7 +18,7 @@ fn private_rules_use_the_verified_scope_even_in_a_shared_strand_view() {
     let mut ctx = NotificationEvalContext {
         scope_ref: Some(ScopeRef::realm(private_realm)),
         is_sidecar: true,
-        strand_track: Some("discussion".into()),
+        strand_tracks: ["discussion".to_owned()].into(),
         realm_watch_level: Some(WatchLevel::Muted),
         is_e2ee: true,
         local_decrypted: true,
@@ -298,7 +298,7 @@ fn only_the_first_matching_rule_can_bypass_dnd() {
             let result = evaluate_notification(config, Some(&dnd), &ctx);
             assert!(result.dnd_suppressed && !result.should_notify && !result.highlight);
             assert_eq!(result.sound, NotificationSound::None);
-            assert_eq!(result.actions, ["dont_notify"]);
+            assert_eq!(result.actions, [PushRuleAction::DontNotify]);
         }
     }
     let mut ctx = NotificationEvalContext {
@@ -322,16 +322,16 @@ fn dnd_uses_the_v1_timezone_database_across_gaps_and_folds() {
         {"start":"02:00","end":"03:00"}
     ]));
     doc["dnd"]["schedule"]["timezone"] = "America/New_York".into();
-    let dnd = parse_dnd_settings(&doc).unwrap();
+    let dnd = CompiledDnd::new(parse_dnd_settings(&doc).unwrap()).unwrap();
     for (instant, minute, active) in [
         ("2025-03-09T06:59:00Z", 119, false),
         ("2025-03-09T07:00:00Z", 180, false),
         ("2025-11-02T05:30:00Z", 90, true),
         ("2025-11-02T06:30:00Z", 90, true),
     ] {
-        let local = schedule_minute_at(&dnd.schedule.timezone, instant.parse().unwrap());
+        let local = dnd.minute_at(instant.parse().unwrap());
         assert_eq!(local, Some(minute));
-        assert_eq!(dnd_active(&dnd, local), active);
+        assert_eq!(dnd.active(local), active);
     }
 }
 
@@ -342,11 +342,12 @@ fn dnd_periods_use_half_open_and_cross_midnight_semantics() {
     ])))
     .expect("canonical DND document");
 
-    assert!(!dnd_active(&dnd, Some(8 * 60)));
-    assert!(dnd_active(&dnd, Some(22 * 60)));
-    assert!(dnd_active(&dnd, Some(23 * 60 + 59)));
-    assert!(dnd_active(&dnd, Some(0)));
-    assert!(dnd_active(&dnd, Some(7 * 60 + 59)));
+    let dnd = CompiledDnd::new(dnd).unwrap();
+    assert!(!dnd.active(Some(8 * 60)));
+    assert!(dnd.active(Some(22 * 60)));
+    assert!(dnd.active(Some(23 * 60 + 59)));
+    assert!(dnd.active(Some(0)));
+    assert!(dnd.active(Some(7 * 60 + 59)));
 }
 
 #[test]
@@ -403,7 +404,11 @@ fn dnd_all_day_is_explicit_and_cannot_mix_with_periods() {
     let mut all_day = dnd_document(serde_json::json!([]));
     all_day["dnd"]["schedule"]["all_day"] = serde_json::json!(true);
     let settings = parse_dnd_settings(&all_day).expect("all-day DND");
-    assert!(dnd_active(&settings, Some(12 * 60)));
+    assert!(
+        CompiledDnd::new(settings.clone())
+            .unwrap()
+            .active(Some(12 * 60))
+    );
 
     all_day["dnd"]["schedule"]["periods"] = serde_json::json!([{"start": "08:00", "end": "09:00"}]);
     assert!(parse_dnd_settings(&all_day).is_err());
@@ -457,4 +462,111 @@ fn rejected_rules_do_not_borrow_authority_from_the_coarse_watch_gate() {
     );
     assert!(!muted.should_notify);
     assert_eq!(muted.matched_rule_key, None);
+}
+
+#[test]
+fn multiple_tracks_share_one_ordered_chain_and_wait_for_decryption() {
+    let rules = parse_push_rules(&serde_json::json!({"rules":[
+        {"rule_key":"first","kind":"override","enabled":true,"evaluation_locus":"client",
+        "conditions":[{"kind":"strand_track","pattern":"synth*"}],"actions":["dont_notify"]},
+        {"rule_key":"second","kind":"override","enabled":true,"evaluation_locus":"client",
+        "conditions":[{"kind":"strand_track","pattern":"discussion"}],"actions":["notify"]}
+    ]}))
+    .unwrap();
+    let mut ctx = NotificationEvalContext {
+        strand_tracks: ["discussion".into(), "synthesis".into()].into(),
+        ..Default::default()
+    };
+    let decision = evaluate_notification(Some(&rules), None, &ctx);
+    assert_eq!(decision.matched_rule_key.as_deref(), Some("first"));
+    assert!(!decision.should_notify);
+    ctx.is_e2ee = true;
+    let pending = evaluate_notification(Some(&rules), None, &ctx);
+    assert!(pending.unresolved_client_evaluation && pending.matched_rule_key.is_none());
+    ctx.local_decrypted = true;
+    ctx.strand_tracks.remove("synthesis");
+    assert!(evaluate_notification(Some(&rules), None, &ctx).should_notify);
+}
+
+#[test]
+fn implicit_watch_never_overrides_mute_all_or_private_scope() {
+    let rules = parse_push_rules(&serde_json::json!({"rules":[
+        {"rule_key":"implicit","kind":"override","enabled":true,"evaluation_locus":"client",
+        "conditions":[{"kind":"watch_state","pattern":"participating"}],"actions":["notify"]}
+    ]}))
+    .unwrap();
+    for assigned in [true, false] {
+        let mut ctx = NotificationEvalContext {
+            assigned_to_actor: assigned,
+            schedule_target: !assigned,
+            ..Default::default()
+        };
+        for (level, expected) in [
+            (None, true),
+            (Some(WatchLevel::MentionsOnly), true),
+            (Some(WatchLevel::All), false),
+            (Some(WatchLevel::Muted), false),
+        ] {
+            ctx.realm_watch_level = level;
+            assert_eq!(
+                evaluate_notification(Some(&rules), None, &ctx).should_notify,
+                expected
+            );
+        }
+        ctx.realm_watch_level = None;
+        ctx.is_sidecar = true;
+        assert!(!evaluate_notification(Some(&rules), None, &ctx).should_notify);
+    }
+}
+
+#[test]
+fn cached_schedule_tracks_configuration_changes() {
+    let mut evaluator = NotificationEvaluator::default();
+    let ctx = NotificationEvalContext {
+        now: Some("2025-01-01T00:30:00Z".parse().unwrap()),
+        ..Default::default()
+    };
+    let mut dnd = parse_dnd_settings(&dnd_document(
+        serde_json::json!([{"start":"08:00","end":"09:00"}]),
+    ))
+    .unwrap();
+    assert!(evaluator.evaluate(None, Some(&dnd), &ctx).dnd_suppressed);
+    dnd.schedule.timezone = "America/New_York".into();
+    assert!(evaluator.evaluate(None, Some(&dnd), &ctx).should_notify);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+proptest::proptest! {
+    #[test]
+    fn glob_agrees_with_dynamic_program(pattern in "[ab*ß]{0,32}", value in "[abß]{0,32}") {
+        let mut matched=vec![false;value.chars().count()+1];
+        matched[0]=true;
+        for p in pattern.chars() {
+            let previous=matched.clone();
+            matched[0]=p=='*' && previous[0];
+            for (i,c) in value.chars().enumerate() {
+                matched[i+1]=if p=='*' { matched[i] || previous[i+1] } else {previous[i] && p==c};
+            }
+        }
+        proptest::prop_assert_eq!(glob_match(&pattern,&value),*matched.last().unwrap());
+    }
+
+    #[test]
+    fn circular_periods_must_be_sorted_disjoint_and_nonadjacent(
+        pairs in proptest::collection::vec((0u16..1440,0u16..1440),0..6)
+    ) {
+        let format_time=|m:u16| format!("{:02}:{:02}",m/60,m%60);
+        let periods=pairs.iter().map(|&(a,b)|serde_json::json!({"start":format_time(a),"end":format_time(b)})).collect();
+        let settings=parse_dnd_settings(&dnd_document(Value::Array(periods)));
+        let expected=pairs.iter().all(|(a,b)|a!=b) && pairs.windows(2).all(|p| p[0].0<p[1].0)
+            && (pairs.len()<2 || pairs.iter().zip(pairs.iter().cycle().skip(1)).all(|(&(a,b),&(c,_))| (b+1440-a)%1440 < (c+1440-a)%1440));
+        proptest::prop_assert_eq!(settings.is_ok(),expected);
+        if let Ok(settings) = settings {
+            let compiled = CompiledDnd::new(settings.clone()).unwrap();
+            for m in 0..1440 {
+                let active=pairs.iter().any(|&(a,b)| if a<b {a<=m && m<b} else {m>=a || m<b});
+                proptest::prop_assert_eq!(compiled.active(Some(m)),active);
+            }
+        }
+    }
 }

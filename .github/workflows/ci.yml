@@ -131,7 +131,7 @@ jobs:
   # path or a doc-link relying on a native-only re-export — slips
   # through the linux-only matrix above.
   wasm32:
-    name: wasm32 (build + doc)
+    name: wasm32 (build + browser + doc)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,6 +151,12 @@ jobs:
         # `unsafe` block that monomorphises to an unsupported intrinsic)
         # before they reach a release tag.
         run: cargo build --locked --target wasm32-unknown-unknown --features http
+      - name: Install matching Wasm test runner
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+      - name: Browser transport tests
+        run: python3 .ci/browser-tests.py
       - name: cargo doc (wasm32, http, no-deps)
         run: cargo doc --locked --target wasm32-unknown-unknown --no-deps --features http
         env:
@@ -195,7 +201,6 @@ jobs:
       - name: Install cargo-deny
         run: cargo install cargo-deny --version 0.19.5 --locked
       - name: Cargo deny
-        continue-on-error: true
         run: cargo deny --locked --all-features check
 
   audit:
@@ -215,6 +220,5 @@ jobs:
       - name: Fetch locked dependencies for audit
         run: cargo fetch --locked
       - uses: rustsec/audit-check@v2.0.0
-        continue-on-error: true
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

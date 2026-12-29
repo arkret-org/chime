@@ -33,7 +33,7 @@ pub struct NotificationEvalContext {
     /// Whether the verified scope is a private Sidecar Realm.
     pub is_sidecar: bool,
     pub strand_id: Option<StrandId>,
-    pub strand_track: Option<String>,
+    pub strand_tracks: std::collections::BTreeSet<String>,
     pub sender_actor_id: Option<ActorId>,
     pub body: Option<String>,
     pub is_e2ee: bool,
@@ -66,17 +66,17 @@ pub struct NotificationDecision {
     pub highlight: bool,
     pub sound: NotificationSound,
     pub matched_rule_key: Option<String>,
-    pub actions: Vec<String>,
+    pub actions: Vec<PushRuleAction>,
     pub muted_short_circuit: bool,
     pub watch_suppressed: bool,
     pub dnd_suppressed: bool,
     pub unresolved_client_evaluation: bool,
     pub blind_wakeup_required: bool,
-    pub reason: String,
+    pub reason: &'static str,
 }
 
 impl NotificationDecision {
-    fn dont_notify(reason: impl Into<String>) -> Self {
+    fn dont_notify(reason: &'static str) -> Self {
         Self {
             should_notify: false,
             highlight: false,
@@ -88,7 +88,7 @@ impl NotificationDecision {
             dnd_suppressed: false,
             unresolved_client_evaluation: false,
             blind_wakeup_required: false,
-            reason: reason.into(),
+            reason,
         }
     }
 }
@@ -178,7 +178,7 @@ mod dnd;
 mod evaluation;
 
 pub use dnd::{apply_dnd_update, parse_dnd_settings};
-pub use evaluation::evaluate_notification;
+pub use evaluation::{NotificationEvaluator, evaluate_notification};
 
 #[cfg(test)]
 mod tests;

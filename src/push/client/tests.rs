@@ -185,7 +185,7 @@ fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
         );
     }
     let mut token = register_request();
-    token.push_key = "different-token".into();
+    token.push_key = zeroize::Zeroizing::new("different-token".into());
     assert!(token.to_sdk_request().is_err());
     let mut visible = register_request();
     visible.visible_notification_opt_in = Some(true);
@@ -196,10 +196,7 @@ fn push_request_binds_secrets_opt_in_and_installation_to_original_event() {
         visible.registration_intent_digest().unwrap(),
         false,
     ));
-    let pending = serde_json::to_value(&visible).unwrap();
-    assert!(pending.get("visible_notification_opt_in").is_none());
-    let restored: ChimePushRegisterDeviceRequest = serde_json::from_value(pending).unwrap();
-    let wire = serde_json::to_value(restored.to_sdk_request().unwrap()).unwrap();
+    let wire = serde_json::to_value(visible.to_sdk_request().unwrap()).unwrap();
     assert!(wire.get("visible_notification_opt_in").is_none());
     let mut revoke = unregister_request();
     revoke.push_registration_handle =
@@ -546,7 +543,7 @@ async fn chunked_registration_accepts_limit_and_cancels_on_first_excess_byte() {
         if overflow {
             assert!(
                 matches!(result, Err(PushRegistrationError::ResponseTooLarge {
-                limit: LIMIT, actual
+                limit: LIMIT, actual, ..
             }) if actual == LIMIT + 1)
             );
         } else {
@@ -836,5 +833,158 @@ async fn unregister_reports_transient_errors_without_retrying() {
         );
         assert_eq!(error.retry_after(), Some("2"));
         assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn rejects_gateway_as_station_before_signing_and_bounds_stalled_signer() {
+    use std::time::Duration;
+    for base in [
+        "https://gateway.example/_arkret/edge/push/notify",
+        "https://station.example/proxy",
+        "https://station.example/?a=b",
+        "https://user@station.example",
+        "http://station.example",
+    ] {
+        let client = ArkretPushClient::new(base)
+            .with_dpop_session("test", |_, _| panic!("signed invalid target"));
+        assert!(matches!(
+            client
+                .register_device_with_request(&register_request())
+                .await,
+            Err(PushRegistrationError::InvalidField {
+                field: "station_base_url",
+                ..
+            })
+        ));
+    }
+    let stalled = ArkretPushClient::new("https://station.example")
+        .with_timeout(Duration::from_millis(25))
+        .with_dpop_session("test", |_, _| Box::pin(std::future::pending()));
+    let err = stalled
+        .register_device_with_request(&register_request())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), PushErrorKind::NetworkTimeout);
+}
+
+#[tokio::test]
+async fn hanging_stream_cannot_extend_the_signing_deadline() {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _ = socket.read(&mut [0; 8192]).await.unwrap();
+        socket
+            .write_all(b"HTTP/1.1 503 Unavailable\r\nRetry-After: 7\r\nContent-Length: 2\r\n\r\nx")
+            .await
+            .unwrap();
+        let _ = socket.read(&mut [0; 1]).await;
+    };
+    let client = client(base).with_timeout(Duration::from_millis(500));
+    let body = register_request();
+    let (_, result) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client.register_device_with_request(&body))
+    })
+    .await
+    .unwrap();
+    let err = result.unwrap_err();
+    assert_eq!(err.kind(), PushErrorKind::TemporarilyUnavailable);
+    assert_eq!(err.retry_after_duration(), Some(Duration::from_secs(7)));
+}
+
+#[tokio::test]
+async fn unreadable_error_pages_preserve_status_and_backoff() {
+    for (status, expected) in [
+        (429, PushErrorKind::RateLimited),
+        (503, PushErrorKind::TemporarilyUnavailable),
+        (200, PushErrorKind::ResponseInvalid),
+    ] {
+        for (headers, body) in [
+            ("Content-Length: 1", b"\xff".as_slice()),
+            ("Content-Length: 1048577", b""),
+            ("Content-Encoding: gzip", b"{}"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 8192]).unwrap();
+                write!(stream,"HTTP/1.1 {status} Test\r\n{headers}\r\nX-Arkret-Request-Id: trace\r\nRetry-After: 30\r\nConnection: close\r\n\r\n").unwrap();
+                let _ = stream.write_all(body);
+            });
+            let err = client(base)
+                .register_device_with_request(&register_request())
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), expected);
+            assert_eq!(err.request_id(), Some("trace"));
+            assert_eq!(
+                err.retry_after_duration(),
+                Some(std::time::Duration::from_secs(30))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn signed_revision_mismatch_preserves_ambiguous_retry_headers() {
+    let mut body: serde_json::Value = serde_json::from_str(&REGISTERED).unwrap();
+    body["revision"] = "2".into();
+    for body in [body.to_string(), "{}".into()] {
+        let (base, _) = spawn_mock_server(vec![MockHttpOutcome {
+            status: "200 OK",
+            headers: vec![
+                (ARKRET_REQUEST_ID_HEADER, "trace"),
+                (RETRY_AFTER_HEADER, "10"),
+                (RETRY_AFTER_HEADER, "2"),
+            ],
+            body: Box::leak(body.into_boxed_str()),
+        }]);
+        let err = client(base)
+            .register_device_with_request(&register_request())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), PushErrorKind::ResponseInvalid);
+        assert_eq!(err.request_id(), Some("trace"));
+        assert_eq!(
+            err.retry_hint(),
+            arkret_wire::problem_details::RetryHint::MalformedOrOverflow
+        );
+        assert_eq!(err.retry_after(), None);
+    }
+}
+
+#[tokio::test]
+async fn redirects_are_never_followed() {
+    for status in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+        let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let location = format!("http://{}/unexpected", trap.local_addr().unwrap());
+        let (base, _) = spawn_mock_server(vec![MockHttpOutcome {
+            status,
+            headers: vec![("Location", Box::leak(location.into_boxed_str()))],
+            body: "",
+        }]);
+        let err = client(base)
+            .with_timeout(std::time::Duration::from_secs(2))
+            .register_device_with_request(&register_request())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            PushRegistrationError::HttpStatus {
+                status: 307 | 308,
+                ..
+            }
+        ));
+        assert_eq!(
+            trap.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 }

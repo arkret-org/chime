@@ -40,6 +40,7 @@ cargo build
 | Build (default features) | `cargo build` |
 | Build (all features) | `cargo build --all-features` |
 | Run all tests including HTTP transport | `cargo test --all-features` |
+| Run Fetch tests with ChromeDriver and the matching wasm-bindgen CLI | `python .ci/browser-tests.py` |
 | Run tests (default, without HTTP) | `cargo test` |
 | Run tests across feature matrix | see [feature matrix](#feature-matrix) |
 | Format | `cargo fmt --all` |

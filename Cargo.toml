@@ -46,16 +46,8 @@ zeroize = "1"
 
 [features]
 default = []
-## Enable Arkret HTTP push device registration via reqwest.
-##
-## On native targets this enables reqwest with rustls + a tokio
-## backend. On wasm32 it enables reqwest's fetch backend.
-##
-## also pulls in `zeroize` so DPoP access tokens stored on
-## `ArkretPushClient` zero their heap allocation on drop. The
-## dependency is feature-gated because the HTTP credential storage only
-## exists when the `http` client is compiled.
-http = ["dep:futures-util", "dep:reqwest", "dep:tracing", "dep:zeroize"]
+## Station registration via native rustls or browser Fetch.
+http = ["dep:futures-util", "dep:reqwest", "dep:tracing", "dep:tokio", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:gloo-timers"]
 
 [dependencies]
 arkret-canonical = { workspace = true, features = ["timezone"] }
@@ -67,16 +59,28 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true, optional = true }
 url = { workspace = true }
-zeroize = { workspace = true, features = ["derive"], optional = true }
+zeroize.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { workspace = true, features = ["rustls"], optional = true }
+tokio = { workspace = true, features = ["time"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-reqwest = { workspace = true, optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+    "AbortController", "AbortSignal", "Headers", "Request", "RequestInit",
+    "RequestCredentials", "RequestRedirect", "Response", "ReadableStream",
+    "ReadableStreamDefaultReader", "Window", "WorkerGlobalScope",
+] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+gloo-timers = { version = "0.4", optional = true, features = ["futures"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.80"
+wasm-bindgen = "0.2.130"
 
 [dev-dependencies]
 arkret-wire = { workspace = true, features = ["test-support"] }
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 proptest = { workspace = true, default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 

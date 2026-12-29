@@ -31,7 +31,7 @@ pub struct WakeupCoordinator {
 
 impl Default for WakeupCoordinator {
     fn default() -> Self {
-        Self::new(NonZeroU16::new(30).unwrap())
+        Self::new(const { NonZeroU16::new(30).unwrap() })
     }
 }
 
@@ -50,7 +50,13 @@ impl WakeupCoordinator {
         now: Duration,
     ) -> Result<WakeupPlan, BlindPayloadError> {
         validate_blind_wakeup_payload(payload)?;
-        Ok(self.dispatch(now))
+        Ok(self.receive_signal(now))
+    }
+
+    /// A trusted provider adapter already discarded the entire envelope.
+    /// Use `receive` instead when handling decoded provider data.
+    pub fn receive_signal(&mut self, now: Duration) -> WakeupPlan {
+        self.dispatch(now)
     }
 
     /// A stale timer must not dispatch a second sync.
@@ -61,6 +67,7 @@ impl WakeupCoordinator {
 
     fn dispatch(&mut self, now: Duration) -> WakeupPlan {
         const WINDOW: Duration = Duration::from_secs(60);
+        let now = self.dispatches.back().copied().unwrap_or_default().max(now);
         while self
             .dispatches
             .front()
@@ -79,5 +86,51 @@ impl WakeupCoordinator {
             self.pending = Some(due);
             WakeupPlan::ScheduleBatch(due)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_payload_does_not_charge_budget_and_one_timer_covers_bursts() {
+        let mut wake = WakeupCoordinator::default();
+        let payload = serde_json::json!({"wakeup_kind":"message"});
+        assert!(
+            wake.receive(&serde_json::json!({"realm_id":"secret"}), Duration::ZERO)
+                .is_err()
+        );
+        for _ in 0..30 {
+            assert_eq!(
+                wake.receive(&payload, Duration::ZERO).unwrap(),
+                WakeupPlan::Sync
+            );
+        }
+        let due = Duration::from_secs(60);
+        assert_eq!(
+            wake.receive(&payload, Duration::ZERO).unwrap(),
+            WakeupPlan::ScheduleBatch(due)
+        );
+        assert_eq!(
+            wake.receive(&payload, Duration::from_secs(10)).unwrap(),
+            WakeupPlan::Coalesced
+        );
+        assert_eq!(wake.flush_due(due - Duration::from_nanos(1)), None);
+        assert_eq!(wake.flush_due(due), Some(WakeupPlan::Sync));
+        assert_eq!(wake.flush_due(due), None);
+    }
+
+    #[test]
+    fn regressed_clock_never_reorders_dispatches() {
+        let mut wake = WakeupCoordinator::new(NonZeroU16::new(2).unwrap());
+        let t = Duration::from_secs(42);
+        assert_eq!(wake.dispatch(t), WakeupPlan::Sync);
+        assert_eq!(wake.dispatch(Duration::ZERO), WakeupPlan::Sync);
+        assert_eq!(wake.dispatches.back(), Some(&t));
+        assert_eq!(
+            wake.dispatch(Duration::from_secs(61)),
+            WakeupPlan::ScheduleBatch(Duration::from_secs(102))
+        );
     }
 }

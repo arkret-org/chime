@@ -11,7 +11,11 @@ mod core;
 mod secret;
 mod transport;
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
+mod browser_tests;
+#[cfg(target_arch = "wasm32")]
+mod fetch;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
 pub use core::ArkretPushClient;

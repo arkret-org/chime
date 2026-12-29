@@ -3,6 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
+#[cfg(test)]
 use arkret_canonical::Timestamp;
 use arkret_wire::Problem;
 use thiserror::Error;
@@ -133,7 +134,18 @@ pub enum PushRegistrationError {
     #[error("invalid Arkret push field `{field}`: {reason}")]
     InvalidField { field: &'static str, reason: String },
     #[error("Arkret service response body is too large: {actual} bytes exceeds {limit} byte limit")]
-    ResponseTooLarge { limit: usize, actual: usize },
+    ResponseTooLarge {
+        limit: usize,
+        actual: usize,
+        status: u16,
+        request_id: Option<String>,
+        retry_after: Option<String>,
+        retry_hint: arkret_wire::problem_details::RetryHint,
+    },
+    #[error("Station request deadline exceeded")]
+    Timeout,
+    #[error("Station transport unavailable")]
+    Transport,
     #[error("Arkret service returned HTTP {status}")]
     HttpStatus {
         status: u16,
@@ -150,10 +162,11 @@ pub enum PushRegistrationError {
     InvalidResponse {
         status: u16,
         expected_status: u16,
+        retry_hint: arkret_wire::problem_details::RetryHint,
         request_id: Option<String>,
         retry_after: Option<String>,
     },
-    #[cfg(feature = "http")]
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
     #[error(transparent)]
     Http(#[from] reqwest::Error),
 }
@@ -192,7 +205,9 @@ impl fmt::Debug for PushRegistrationError {
                 .field("field", field)
                 .field("reason", reason)
                 .finish(),
-            Self::ResponseTooLarge { limit, actual } => f
+            Self::Timeout => f.write_str("Timeout"),
+            Self::Transport => f.write_str("Transport"),
+            Self::ResponseTooLarge { limit, actual, .. } => f
                 .debug_struct("ResponseTooLarge")
                 .field("limit", limit)
                 .field("actual", actual)
@@ -219,6 +234,7 @@ impl fmt::Debug for PushRegistrationError {
             Self::InvalidResponse {
                 status,
                 expected_status,
+                retry_hint: _,
                 request_id,
                 retry_after,
             } => f
@@ -228,7 +244,7 @@ impl fmt::Debug for PushRegistrationError {
                 .field("request_id", request_id)
                 .field("retry_after", retry_after)
                 .finish(),
-            #[cfg(feature = "http")]
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
             Self::Http(error) => f.debug_tuple("Http").field(error).finish(),
         }
     }
@@ -266,18 +282,20 @@ impl PushRegistrationError {
                 PushErrorKind::ResponseInvalid
             }
             Self::HttpStatus { kind, .. } => *kind,
-            #[cfg(feature = "http")]
+            Self::Timeout => PushErrorKind::NetworkTimeout,
+            Self::Transport => PushErrorKind::Network,
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
             Self::Http(error) if error.is_timeout() => PushErrorKind::NetworkTimeout,
-            #[cfg(feature = "http")]
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
             Self::Http(_) => PushErrorKind::Network,
         }
     }
 
     pub fn retry_after(&self) -> Option<&str> {
         match self {
-            Self::HttpStatus { retry_after, .. } | Self::InvalidResponse { retry_after, .. } => {
-                retry_after.as_deref()
-            }
+            Self::HttpStatus { retry_after, .. }
+            | Self::ResponseTooLarge { retry_after, .. }
+            | Self::InvalidResponse { retry_after, .. } => retry_after.as_deref(),
             _ => None,
         }
     }
@@ -285,10 +303,10 @@ impl PushRegistrationError {
     pub fn retry_hint(&self) -> arkret_wire::problem_details::RetryHint {
         use arkret_wire::problem_details::RetryHint;
         match self {
-            Self::HttpStatus { retry_hint, .. } => *retry_hint,
-            _ => self.retry_after().map_or(RetryHint::Absent, |value| {
-                RetryHint::from_http(503, [value.as_bytes()], None, Timestamp::now())
-            }),
+            Self::HttpStatus { retry_hint, .. }
+            | Self::InvalidResponse { retry_hint, .. }
+            | Self::ResponseTooLarge { retry_hint, .. } => *retry_hint,
+            _ => RetryHint::Absent,
         }
     }
 
@@ -298,7 +316,8 @@ impl PushRegistrationError {
 
     pub fn request_id(&self) -> Option<&str> {
         match self {
-            Self::InvalidResponse { request_id, .. } => request_id.as_deref(),
+            Self::InvalidResponse { request_id, .. }
+            | Self::ResponseTooLarge { request_id, .. } => request_id.as_deref(),
             Self::HttpStatus {
                 request_id, error, ..
             } => request_id.as_deref().or_else(|| {
