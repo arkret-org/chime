@@ -15,15 +15,50 @@ pub fn evaluate_notification(
 #[derive(Default)]
 pub struct NotificationEvaluator {
     dnd: Option<CompiledDnd>,
+    keywords: Vec<Vec<Option<arkret_push::PreparedKeywords>>>,
+    #[cfg(test)]
+    pub(super) preparations: usize,
 }
 
 impl NotificationEvaluator {
+    fn update_keywords(&mut self, rules: Option<&PushRulesConfiguration>) {
+        let Some(config) = rules else {
+            self.keywords.clear();
+            return;
+        };
+        self.keywords.resize_with(config.rules.len(), Vec::new);
+        for (row, rule) in self.keywords.iter_mut().zip(&config.rules) {
+            if !rule.enabled || rule.evaluation_locus != "client" {
+                row.clear();
+                continue;
+            }
+            row.resize_with(rule.conditions.len(), || None);
+            for (slot, condition) in row.iter_mut().zip(&rule.conditions) {
+                let PushCondition::ContainsKeyword { keywords } = condition else {
+                    *slot = None;
+                    continue;
+                };
+                if slot
+                    .as_ref()
+                    .is_none_or(|prepared| !prepared.is_for(keywords))
+                {
+                    *slot = Some(arkret_push::PreparedKeywords::new(keywords));
+                    #[cfg(test)]
+                    {
+                        self.preparations += 1;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn evaluate(
         &mut self,
         rules: Option<&PushRulesConfiguration>,
         dnd: Option<&DndSettings>,
         ctx: &NotificationEvalContext,
     ) -> NotificationDecision {
+        self.update_keywords(rules);
         // Only a mute vetoes an explicit client rule. All other watch levels
         // supply context for watch_state and the built-in policy.
         if effective_watch_level(ctx) == Some(WatchLevel::Muted) {
@@ -42,7 +77,7 @@ impl NotificationEvaluator {
             return decision;
         }
         let decision = match rules {
-            Some(config) => evaluate_rule_chain(config, ctx),
+            Some(config) => evaluate_rule_chain(config, &self.keywords, ctx),
             None => evaluate_default_watch(ctx).unwrap_or_else(|| default_decision(ctx)),
         };
         if !decision.should_notify {
@@ -68,17 +103,21 @@ impl NotificationEvaluator {
 
 fn evaluate_rule_chain(
     config: &PushRulesConfiguration,
+    keywords: &[Vec<Option<arkret_push::PreparedKeywords>>],
     ctx: &NotificationEvalContext,
 ) -> NotificationDecision {
     let folded_body = OnceCell::new();
-    for rule in config.rules.iter().filter(|rule| rule.enabled) {
-        if rule.evaluation_locus != "client" {
+    for (rule, row) in config.rules.iter().zip(keywords) {
+        if !rule.enabled || rule.evaluation_locus != "client" {
             continue;
         }
         if rule
             .conditions
             .iter()
-            .all(|condition| condition_matches(condition, ctx, &folded_body))
+            .zip(row)
+            .all(|(condition, prepared)| {
+                condition_matches(condition, ctx, &folded_body, prepared.as_ref())
+            })
         {
             return decision_from_actions(
                 rule.actions.clone(),
@@ -178,6 +217,7 @@ fn condition_matches(
     condition: &PushCondition,
     ctx: &NotificationEvalContext,
     folded_body: &OnceCell<String>,
+    prepared: Option<&arkret_push::PreparedKeywords>,
 ) -> bool {
     match condition {
         PushCondition::FieldMatch { field, pattern } if field == "actor_id" => ctx
@@ -191,16 +231,16 @@ fn condition_matches(
         PushCondition::FieldMatch { field, pattern } => {
             context_field(ctx, field).is_some_and(|value| glob_match(pattern, value))
         }
-        PushCondition::ContainsKeyword { keywords } => {
+        PushCondition::ContainsKeyword { .. } => {
             matches!(
                 ctx.event_kind.as_str(),
                 arkret_wire::event_kind_str::MESSAGE_CREATE
                     | arkret_wire::event_kind_str::MESSAGE_REVISE
             ) && ctx.body.as_deref().is_some_and(|body| {
-                arkret_push::contains_folded_keyword(
-                    folded_body.get_or_init(|| arkret_push::fold_keyword(body)),
-                    keywords,
-                )
+                prepared.is_some_and(|words| {
+                    words
+                        .matches_folded(folded_body.get_or_init(|| arkret_push::fold_keyword(body)))
+                })
             })
         }
         PushCondition::MentionsActor {} => ctx.mentions_actor == Some(true),

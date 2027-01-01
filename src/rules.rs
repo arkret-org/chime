@@ -138,25 +138,7 @@ impl PushRulesRejection {
 ///
 /// Classify server execution only after verifying all other document invariants.
 pub fn parse_push_rules(value: &Value) -> Result<PushRulesConfiguration, PushRulesRejection> {
-    let mut candidate = value.clone();
-    let mut server = false;
-    if let Some(rules) = candidate.get_mut("rules").and_then(Value::as_array_mut) {
-        for rule in rules {
-            if rule.get("evaluation_locus").and_then(Value::as_str) == Some("server") {
-                server = true;
-                rule["evaluation_locus"] = Value::String("client".into());
-            }
-        }
-    }
-    let config = serde_json::from_value(candidate).map_err(|_| PushRulesRejection::Malformed {
-        reason: "invalid push rule document".into(),
-    })?;
-    if server {
-        return Err(PushRulesRejection::UnsupportedFeature {
-            reason: "v1 push rules require client evaluation".into(),
-        });
-    }
-    Ok(config)
+    parse_push_rules_for_buckets(value, &[])
 }
 
 /// Validate the entire document against the authorized disclosure grid before
@@ -165,13 +147,17 @@ pub fn parse_push_rules_for_buckets(
     value: &Value,
     buckets: &[(u64, Option<u64>)],
 ) -> Result<PushRulesConfiguration, PushRulesRejection> {
-    let config = parse_push_rules(value)?;
-    config
-        .validate_for_buckets(buckets)
-        .map_err(|_| PushRulesRejection::ParamInvalid {
+    PushRulesConfiguration::parse_for_buckets(value, buckets).map_err(|code| match code {
+        "unsupported_feature" => PushRulesRejection::UnsupportedFeature {
+            reason: "v1 push rules require client evaluation".into(),
+        },
+        "param_invalid" => PushRulesRejection::ParamInvalid {
             reason: "member_count must align with the disclosed bucket boundaries".into(),
-        })?;
-    Ok(config)
+        },
+        _ => PushRulesRejection::Malformed {
+            reason: "invalid push rule document".into(),
+        },
+    })
 }
 
 mod dnd;

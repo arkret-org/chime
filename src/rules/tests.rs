@@ -163,6 +163,61 @@ fn malformed_precedes_server_and_equal_tiers_keep_first_match() {
 }
 
 #[test]
+fn stored_rule_errors_follow_schema_then_locus_then_bucket() {
+    let mut doc = serde_json::json!({"rules":[
+        {"rule_key":"small","kind":"content","enabled":true,"evaluation_locus":"server",
+         "conditions":[{"kind":"member_count","pattern":{"op":"lte","value":10}}],"actions":["notify"],"extra":true}
+    ]});
+    let error = |doc: &serde_json::Value| {
+        parse_push_rules_for_buckets(doc, &[(1, None)])
+            .unwrap_err()
+            .wire_code()
+    };
+    assert_eq!(error(&doc), "schema_violation");
+    doc["rules"][0].as_object_mut().unwrap().remove("extra");
+    assert_eq!(error(&doc), "unsupported_feature");
+    doc["rules"][0]["evaluation_locus"] = serde_json::json!("client");
+    assert_eq!(error(&doc), "param_invalid");
+}
+
+#[test]
+fn keyword_material_tracks_exact_configuration_without_retaining_a_body() {
+    let mut rules = parse_push_rules(&serde_json::json!({"rules":[
+        {"rule_key":"match","kind":"content","enabled":true,"evaluation_locus":"client",
+        "conditions":[{"kind":"contains_keyword","keywords":["É","Straße"]}],"actions":["notify"]}
+    ]}))
+    .unwrap();
+    let mut evaluator = NotificationEvaluator::default();
+    let mut ctx = NotificationEvalContext {
+        event_kind: "ak.message.create".into(),
+        ..Default::default()
+    };
+    for (body, expected) in [
+        (Some("e\u{301}"), true),
+        (Some("STRASSE"), true),
+        (None, false),
+        (Some("other"), false),
+    ] {
+        ctx.body = body.map(str::to_owned);
+        assert_eq!(
+            evaluator
+                .evaluate(Some(&rules.clone()), None, &ctx)
+                .should_notify,
+            expected
+        );
+        assert_eq!(evaluator.preparations, 1);
+    }
+    rules.rules[0].conditions[0] = PushCondition::ContainsKeyword {
+        keywords: vec!["other".into()],
+    };
+    assert!(evaluator.evaluate(Some(&rules), None, &ctx).should_notify);
+    assert_eq!(evaluator.preparations, 2);
+    evaluator.evaluate(None, None, &ctx);
+    assert!(evaluator.evaluate(Some(&rules), None, &ctx).should_notify);
+    assert_eq!(evaluator.preparations, 3);
+}
+
+#[test]
 fn count_thresholds_use_authorized_disclosures() {
     let doc = serde_json::json!({"rules":[
         {"rule_key":"small","kind":"content","enabled":true,"evaluation_locus":"client",
